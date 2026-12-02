@@ -4,9 +4,19 @@
 
 ## 当前阶段
 
-阶段 0~3 已完成；**阶段 4（资源发布、资源权限及永久链接）代码完成，模拟测试全部通过（112 例），等待真实 S3/Logto 联调**。
+阶段 0~4 已完成；**阶段 5（下载缓存、Range 及 CDN 缓存）代码完成，模拟测试全部通过（127 例），per-PoP 行为与 workers.dev 域名限制待真实环境验证**。
 
 ## 已完成
+
+### 阶段 5（2026-12-02）
+
+- 缓存模块 `src/server/download/cache.ts`：
+  - 内部缓存键 `https://cache.resourcehub.internal/v1/{backendId}/{objectVersion|nover}/{encodeURIComponent(objectKey)}`（保留主机名外部不可达，键与用户身份解耦）。
+  - `matchCache`（If-* 条件请求由 Cache API 原生处理 → 304）、`matchCacheRange`（Range → 206 原生转换）、`putCache`（仅完整 200 且 ≤512MB/Content-Length 可判定；干净副本剥 x-amz-*；存储级 TTL=CACHE_TTL 默认 86400s；失败静默降级）。
+- 下载引擎 `engine.ts` 重构：全量请求先查缓存 → tee 双流（客户端直通 + 写缓存）；Range 请求缓存转换 206、未命中透传上游（Range 头参与 SigV4 签名）、416 透传且剥离 XML；客户端头白名单重写（含 Content-Range/Accept-Ranges）。
+- 客户端缓存头策略：受限资源恒定 `private, no-store`（需求 14.2）；公开资源按 `cache_policy`（public → `public, max-age=300`；no-store/存量 private-no-store → 禁缓存）。`cache_policy` 值域校验接入发布/更新接口。
+- `getObject` 支持 extraHeaders（Range/If-* 参与签名）；Env 新增 `CACHE_TTL`。
+- 测试（workerd 模拟环境，caches.default 真实读写，累计 127 个全部通过）：缓存模块 6（键构建/put→match/Range→206/TTL/超限跳过）、引擎扩展 9（缓存命中 S3 调用数不变/版本变化新键/Range 上游透传与不缓存/缓存转换 Range/超大文件直通/416 无泄露/条件请求 304/下架后 404/受限 no-store 策略）。
 
 ### 阶段 4（2026-12-02）
 
@@ -73,9 +83,9 @@
 | 项 | 阶段 |
 |---|---|
 | Free 10ms CPU 下完整下载链路实测 | 阶段 8 |
-| 真实 S3 后端流式/Range/断点续传端到端 | 阶段 5 |
-| 真实 Logto 租户全流程（登录/令牌/Discovery/算法） | 阶段 2 |
-| workers.dev 下 Cache API 行为 | 阶段 5/8 |
+| 真实 S3 后端流式/Range/断点续传端到端 | 阶段 5/8（已写缓存集成模拟测试） |
+| 真实 Logto 租户全流程（登录/令牌/Discovery/算法） | 阶段 2+ |
+| Cache API per-PoP 行为与 workers.dev 域名下是否生效（生产须自定义域名） | 阶段 8 |
 | jose JWKS 轮换与 aws4fetch 第三方 S3 互操作 | 阶段 2/5/8 |
 
 ## 已知缺陷
@@ -97,6 +107,6 @@
 
 ## 需要用户决定的事项
 
-1. 阶段 4 代码已完成并通过模拟测试，确认后进入**阶段 5（S3 下载代理缓存、流式传输、Range 及 CDN 缓存）**。
+1. 阶段 5 代码已完成并通过模拟测试，确认后进入**阶段 6（管理后台及普通用户下载页面）**。
 2. **13 项未确认需求**剩余 10 项逐项确认或调整（DECISIONS.md 待确认表）。
 3. 是否推送远程仓库（当前仅本地提交，推送由用户执行或明确授权）。

@@ -45,11 +45,13 @@
 
 ## 永久链接
 
-- `GET|HEAD /d/{slug}`：直接下载（SigV4 直通流式代理，响应头白名单过滤，无 S3 地址/凭据泄露）。
-  - 公开资源：匿名流式下载。
+- `GET|HEAD /d/{slug}`：直接下载（SigV4 直通流式代理 + Cache API 内部共享缓存，响应头白名单过滤，无 S3 地址/凭据泄露）。
+  - 公开资源：匿名流式下载；内部缓存命中直接返回。
   - 受限资源：浏览器未登录 → 302 引导登录（return_to 指回下载地址）；API 客户端无效令牌 → 401 JSON；无权限 → 403；已认证且有角色/管理员 → 下载。
   - 不存在/未发布 → 404（统一语义）；后端停用/存储异常 → 503。
-  - 本阶段 `Cache-Control: private, no-store`（阶段 5 引入缓存策略后按资源配置）；Range/206/416 由阶段 5 实现。
+  - HTTP 缓存头：受限资源恒定 `private, no-store`；公开资源按 cache_policy（默认 `public, max-age=300`）。
+  - Range：支持 `Range` 头 → 206（缓存命中由 Cache API 转换，未命中透传上游）、416；断点续传与多线程下载由此支持（多线程按并发请求数计入额度）。
+  - 条件请求：`If-None-Match`/`If-Modified-Since` → 304（缓存命中时由 Cache API 原生处理）。
 - `GET /f/{slug}`：资源详情页（SPA 路由，数据来自 `GET /api/v1/resources/{slug}`；页面美化属阶段 6）。
 
 ## 认证接口

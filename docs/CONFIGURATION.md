@@ -21,6 +21,7 @@
 | OIDC_ALLOWED_ALGORITHMS | 允许的签名算法（逗号分隔）；Logto 默认 EC/ES384，实际以 Discovery 宣告为准 | `RS256,ES256,ES384` |
 | OIDC_CLOCK_TOLERANCE | 时钟误差（秒） | `60` |
 | SESSION_TTL | 会话有效期（秒） | `86400` |
+| CACHE_TTL | 内部下载缓存存储 TTL（秒；客户端缓存头与受限资源禁缓存策略不受此影响） | `86400` |
 
 变量名以本表为准，实现时如有增减需更新本文件。
 

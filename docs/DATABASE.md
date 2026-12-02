@@ -45,7 +45,7 @@
 | version_label | TEXT NULL | 可选版本号 |
 | sha256 | TEXT NULL | 可选完整性校验值 |
 | published | INTEGER | 发布状态（1=已发布） |
-| cache_policy | TEXT | 缓存策略 |
+| cache_policy | TEXT | 公开资源 HTTP 缓存策略：`public`（默认，public max-age=300）/ `no-store` / `private-no-store`（存量兼容，禁缓存）；受限资源恒定禁缓存，此字段不生效 |
 | created_at / updated_at | TEXT | 时间戳 |
 
 索引：`UNIQUE(slug)`；`INDEX(backend_id)`。

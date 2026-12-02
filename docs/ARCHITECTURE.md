@@ -52,14 +52,20 @@
  2. 检查后端 enabled                  → 停用 → 503
  3. 鉴权（如受限资源）：会话 或 Bearer → 失败/无角色行匹配 → 401/403；浏览器未登录 → 302 登录
  4. 权限：公开（无权限行）或角色匹配    → 任意匹配策略（已确认）；管理员自动放行（已确认）
- 5. cache.match（键见下）             → 【阶段 5 实现】
- 6. 未命中：aws4fetch SigV4 请求头签名 GET 对象（redirect: manual）
- 7. response.body 直接透传为 Response body（流式，不整读入内存）
- 8. 过滤响应头（保留 Content-Type/Length/ETag/Last-Modified，剥离 x-amz-* 等）；附 Content-Disposition
+ 5. 内部缓存查询（Cache API，键与用户身份解耦）
+    ├─ 全量请求：cache.match → 命中 200/304 直接返回
+    └─ Range 请求：带 Range 头 match → 命中 206（Cache API 原生转换）
+ 6. 未命中：aws4fetch SigV4 请求头签名 GET/HEAD 对象（redirect: manual；Range/If-* 头参与签名透传）
+ 7. response.body tee：一份直通客户端（流式，不整读入内存），一份写缓存
+ 8. 完整 200 且 ≤512MB（Content-Length 判断）→ cache.put（干净副本 + 存储级 TTL）；
+    206/416/304 不写缓存；>512MB 或无 Content-Length 直通
 ```
 
-- 阶段 4 现状：步骤 5（缓存）未实现，响应统一 `Cache-Control: private, no-store` 防止中间层缓存绕过鉴权；Range/206/416 由阶段 5 引入。
-- 鉴权/权限读取失败一律拒绝，不降级（Fail closed）。
+- **缓存键**：`https://cache.resourcehub.internal/v1/{backendId}/{objectVersion|nover}/{encodeURIComponent(objectKey)}`——内部保留主机名外部不可达；键与用户身份/令牌完全解耦，不同合法用户共享同一份缓存；对象内容更新依赖 ETag 版本键控自然淘汰（不做主动全局失效）。
+- **客户端 Cache-Control**：受限资源恒定 `private, no-store`（需求 14.2）；公开资源按 `cache_policy`（public → `public, max-age=300`；no-store → 禁缓存）。内部缓存头与客户端头分离（wrapHeaders 重写）。
+- **降级规则**：缓存读写失败降级直通（权限已检查为前提）；鉴权/权限失败永不降级。
+- HEAD 请求仅回元数据头（SigV4 HEAD + 白名单头）。
+- Cache API 约束依据：TECH-VERIFICATION 第 8 项（put 拒绝 206、单对象 512MB、per-PoP、workers.dev 域名行为未承诺）。
 
 ## 缓存设计
 
