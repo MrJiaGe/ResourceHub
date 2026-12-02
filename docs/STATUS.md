@@ -127,7 +127,14 @@
 ## 已知缺陷
 
 1. **已修复且本地复验通过**：浏览器导航曾触发 SPA 回落并截获 Worker 路由。`wrangler.jsonc` 已将 `/api/*` 和 `/d/*` 配置为 Worker 优先。生产部署使用相同配置。
-2. **历史记录（已修换码/刷新资源参数，真实租户待复验）**：真实 Logto 登录回调 `/auth/callback` 已返回 302（回调处理成功），但随后的 `/auth/me` 会话验证报 `TokenVerifyError: 令牌验证失败（JWT_VERIFY_FAILED）`，位于 `jwt.ts:47 verifyAccessToken`（经 `middleware.ts:63 sessionAuthUser`）。怀疑方向：a) Logto 签发不透明令牌（API Resource 未注册/未匹配，需核对 Logto Console 的 API 资源标识与 getCustomJwtClaims 配置）；b) 令牌 aud 与 OIDC_AUDIENCE 不匹配；c) 算法/JWKS 问题。已在 wrangler dev 日志中复现，可稳定调查。
+2. **已修复且真实租户复验通过（2026-12-03）**：历史 `TokenVerifyError`（回调 302 后 `/auth/me` 401）根因为换码/刷新未显式传递 API Resource，Logto 对未声明 resource 的换码请求签发不透明令牌。已在回调建会话前校验 Access Token、换码与刷新显式传 `resource` 修复；真实 Logto 浏览器登录闭环复验通过（`/auth/callback` 302 → `/auth/me` 200，subject 正常）。
+3. **测试环境隔离（已修复）**：`@cloudflare/vitest-plugin` 会无条件加载根目录 `.dev.vars`，导致真实联调配置泄漏进测试环境，fail closed 用例（`/login` 503、登出本地重定向）失败。已在 `vitest.config.ts` 用测试绑定（优先级最高）固定 `OIDC_ISSUER` 为空，测试结果与 `.dev.vars` 是否存在无关。152 项测试全部通过。
+
+## 当前真实联调状态（2026-12-03，浏览器实测已确认）
+
+1. 真实 Logto 登录闭环：通过（登录 → Logto 认证 → 回调建会话 → `/auth/me` 200）。
+2. 管理员判定：JWT 中 `roles` 声明当前为空（`isAdmin: false`），前端 `/admin` 与管理 API（403 forbidden）双重拦截正常。剩余动作：在 Logto Console 配置 getCustomJwtClaims 向 Access Token 注入 `roles`（用户角色需含 `wdtn_admin`，`OIDC_ADMIN_ROLES` 已同步改为 `wdtn_admin`），配置后复验 `isAdmin: true`。
+3. S3 后端配置与真实下载/Range 端到端：待管理员会话建立后执行。
 
 ## 待办：Logto 配置清单（真实联调前置，由用户在 IDP 操作）
 
@@ -144,6 +151,6 @@
 
 ## 需要用户决定的事项
 
-1. **阶段 8 真实联调待完成**。使用真实 Logto 复验浏览器登录与刷新，配置测试 S3 后端并验证下载、改权和 Range，最后在测试部署中测量大文件传输与 Workers Free CPU。
+1. **阶段 8 真实联调待完成**。登录闭环已验证通过；剩余：Logto getCustomJwtClaims 注入 `roles` 并复验管理员判定 → 配置测试 S3 后端并验证下载、改权和 Range → 安全审计与测试补全 → 测试部署中测量大文件传输与 Workers Free CPU。
 2. **13 项未确认需求**剩余 10 项逐项确认或调整（DECISIONS.md 待确认表）。
 3. 是否推送远程仓库（当前仅本地提交，推送由用户执行或明确授权）。
