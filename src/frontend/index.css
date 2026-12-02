@@ -166,6 +166,13 @@ body:has([data-theme="dark"]) {
   word-break: break-all;
 }
 
+/* 元数据值后的补充说明（如发布时间回退来源） */
+.meta-list .row .value .meta-note {
+  margin-left: 0.4rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
 /* 按钮 */
 .btn {
   display: inline-flex;

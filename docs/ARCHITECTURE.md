@@ -40,38 +40,26 @@
 ## 身份认证
 
 - 浏览器：openid-client v6 完成 Discovery（校验 Issuer 与配置一致）+ Authorization Code + PKCE（S256，state/nonce）；会话为 D1 服务端会话（D2），Cookie 仅含随机会话 ID。
-- API：jose + createRemoteJWKSet 边缘验签，校验算法白名单/Issuer/Audience/有效期/Subject/角色声明/nbf；不透明令牌不支持（不透明则拒绝，Fail closed）。
-- Logto 约束（D5/D6）：授权请求携带 API Resource 才得到 JWT；角色经 getCustomJwtClaims 注入 Access Token。
+- API：按 JWKS URI 复用 jose 验签器。验证 RFC 9068 Access Token 类型、算法、Issuer、独立 Audience、有效期、Subject、客户端、角色及 nbf。机器主体只允许访问公开资源。
+- Logto 约束（D5/D6）：授权、换码和刷新传递同一 API Resource。回调在写会话前验证 Access Token 的用户主体和客户端与本次登录匹配。角色经 getCustomJwtClaims 注入 Access Token。
 - 用户唯一身份：issuer + subject（idp_sub_pair）。
 - **管理员判定**：与普通角色同一机制——从已验证令牌的角色声明（OIDC_ROLES_CLAIM）解析出的角色，与部署环境变量 `OIDC_ADMIN_ROLES`（逗号分隔，可配置多个）取交集即视为管理员；不存在独立的 admin 声明或硬编码角色名。`AuthUser.isAdmin` 为服务端派生字段，不来自令牌直接读取。
 
 ## 下载流水线（对应需求第 14 节，顺序不可变）
 
 ```
-请求 /d/{slug}（GET/HEAD）
- 1. D1 查资源记录（slug 索引）        → 不存在/未发布 → 404（不区分语义）
- 2. 检查后端 enabled                  → 停用 → 503
- 3. 鉴权（如受限资源）：会话 或 Bearer → 失败/无角色行匹配 → 401/403；浏览器未登录 → 302 登录
- 4. 权限：公开（无权限行）或角色匹配    → 任意匹配策略（已确认）；管理员自动放行（已确认）
- 5. 内部缓存查询（Cache API，键与用户身份解耦）
-    ├─ 全量请求：cache.match → 命中 200/304 直接返回
-    └─ Range 请求：带 Range 头 match → 命中 206（Cache API 原生转换）
- 6. 未命中：aws4fetch SigV4 请求头签名 GET/HEAD 对象（redirect: manual；Range/If-* 头参与签名透传）
- 7. response.body tee：一份直通客户端（流式，不整读入内存），一份写缓存
- 8. 完整 200 且 ≤512MB（Content-Length 判断）→ cache.put（干净副本 + 存储级 TTL）；
-    206/416/304 不写缓存；>512MB 或无 Content-Length 直通
+GET/HEAD /d/{slug}
+ 1. 读取资源单行快照（发布状态、公开/受限模式、角色、对象版本）
+ 2. 受限资源验证身份与角色，已认证用户任一角色匹配或管理员可通过
+ 3. 检查后端启用状态，查询内部缓存
+ 4. 缓存未命中：SigV4 请求头签名访问 S3，用 If-Match 约束发布 ETag
+ 5. 流式转发，限制透传响应头，全部发送 private, no-store
 ```
 
-- **缓存键**：`https://cache.resourcehub.internal/v1/{backendId}/{objectVersion|nover}/{encodeURIComponent(objectKey)}`——内部保留主机名外部不可达；键与用户身份/令牌完全解耦，不同合法用户共享同一份缓存；对象内容更新依赖 ETag 版本键控自然淘汰（不做主动全局失效）。
-- **客户端 Cache-Control**：受限资源恒定 `private, no-store`（需求 14.2）；公开资源按 `cache_policy`（public → `public, max-age=300`；no-store → 禁缓存）。内部缓存头与客户端头分离（wrapHeaders 重写）。
-- **降级规则**：缓存读写失败降级直通（权限已检查为前提）；鉴权/权限失败永不降级。
-- HEAD 请求仅回元数据头（SigV4 HEAD + 白名单头）。
-- Cache API 约束依据：TECH-VERIFICATION 第 8 项（put 拒绝 206、单对象 512MB、per-PoP、workers.dev 域名行为未承诺）。
-
-## 缓存设计
-
-- 缓存键：自定义内部 URL（含后端标识 + 对象键哈希 + 对象版本 + 策略版本），外部用户无法构造有效内部键命中他人资源。
-- 约束（TECH-VERIFICATION 第 8 项）：只缓存完整 200；Range 由 match(request) 返回 206；≥512MB 走直通；响应链路禁止 Set-Cookie；失效依赖对象版本变化而非全局清除；per-PoP 存储。
+- 缓存键由后端 ID、后端修订时间、Key 和发布 ETag 编码得到。每次下载重新读取授权，公开/受限资源均可共享内部缓存。资源策略 `no-store` 禁用内部缓存。
+- 完整 200、长度有效、无 Content-Encoding/Set-Cookie 时可尝试写缓存。缓存流和客户端流使用 `FixedLengthStream`，后台写入由 `waitUntil` 持有。缓存最多挂起一个受限大小的块，遇到慢写入时放弃镜像。超限文件直接转发。
+- Range 继续支持缓存生成 206 和回源。请求含 `If-Range` 时，只在匹配强 ETag 的情况下发送部分响应。HEAD 回源校验同一发布 ETag。
+- 资源与显式权限存于 D1 同一行。修改使用资源修订号保护。后端由外键保护，已引用后端的对象定位配置固定。永久 Slug 创建后不可修改或复用。
 
 ## 凭据安全
 

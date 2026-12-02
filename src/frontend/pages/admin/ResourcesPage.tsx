@@ -12,7 +12,7 @@ import {
   useToast,
   t,
 } from "../../components/ui";
-import { formatDate, formatFileSize, joinRoleList, parseRoleList } from "../../utils/format";
+import { formatDate, formatFileSize, joinRoleLines, parseRoleLines } from "../../utils/format";
 import { navigate } from "../../router";
 
 interface ResourceSummary {
@@ -29,6 +29,8 @@ interface ResourceSummary {
   published: boolean;
   cachePolicy: string;
   permissions: string[];
+  accessMode: AccessMode;
+  revision: number;
   updatedAt: string;
 }
 
@@ -38,31 +40,55 @@ interface BackendOption {
   enabled: boolean;
 }
 
+/** 访问模式：公开（无需登录）或受限（至少一个 OIDC 角色） */
+type AccessMode = "public" | "restricted";
+
 interface ResourceForm {
   slug: string;
   displayName: string;
+  fileName: string;
   description: string;
   backendId: string;
   objectKey: string;
   versionLabel: string;
   sha256: string;
-  permissions: string; // 逗号分隔（表单形态）
+  /** 角色列表（表单形态：每行一个角色） */
+  rolesText: string;
+  accessMode: AccessMode;
   cachePolicy: string;
   published: boolean;
+  /** 编辑时携带的读到的版本号（并发冲突检测）；新建时为空 */
+  revision?: number;
 }
 
 const emptyForm: ResourceForm = {
   slug: "",
   displayName: "",
+  fileName: "",
   description: "",
   backendId: "",
   objectKey: "",
   versionLabel: "",
   sha256: "",
-  permissions: "",
+  rolesText: "",
+  accessMode: "public",
   cachePolicy: "public",
   published: true,
 };
+
+/**
+ * 后端缓存策略 → 表单选项值。
+ * public 表示允许 Worker 内部缓存；no-store（含存量值 private-no-store）表示不写内部缓存。
+ * 客户端下载响应与此无关，始终不缓存。
+ * @param policy 后端返回的 cachePolicy
+ * @returns 表单可选项 "public" | "no-store"
+ */
+function toCachePolicyOption(policy: string): "public" | "no-store" {
+  return policy === "public" ? "public" : "no-store";
+}
+
+/** 与后端 validate.ts 的 isValidSlug 保持一致：3-64 位，首尾为小写字母或数字 */
+const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/;
 
 const PAGE_SIZE = 20;
 
@@ -76,8 +102,12 @@ function ResourcesPageInner() {
   const [editing, setEditing] = useState<{ id: string | null; form: ResourceForm } | null>(null);
   const [busy, setBusy] = useState(false);
 
+  /**
+   * 拉取资源列表。
+   * @param pageOffset 分页偏移
+   */
   const load = useCallback(
-    async (pageOffset: number) => {
+    async (pageOffset: number): Promise<void> => {
       try {
         const json = await getJson<{ resources: ResourceSummary[] }>(
           `/api/v1/admin/resources?limit=${PAGE_SIZE}&offset=${pageOffset}`,
@@ -103,23 +133,52 @@ function ResourcesPageInner() {
       .catch(() => setBackends([]));
   }, []);
 
+  const patchForm = (patch: Partial<ResourceForm>) => {
+    setEditing((prev) => (prev ? { ...prev, form: { ...prev.form, ...patch } } : prev));
+  };
+
+  /** 表单校验：返回错误文案，null 表示通过 */
+  const validate = (form: ResourceForm, isCreate: boolean): string | null => {
+    if (isCreate && !SLUG_PATTERN.test(form.slug.trim())) {
+      return "Slug 需为 3-64 位小写字母、数字或连字符，且首尾为字母或数字";
+    }
+    if (!form.displayName.trim()) return "请填写展示名称";
+    if (!form.backendId) return "请选择存储后端";
+    if (!form.objectKey.trim()) return "请填写 S3 对象 Key";
+    if (form.accessMode === "restricted" && parseRoleLines(form.rolesText).length === 0) {
+      return "受限资源至少需要一个访问角色";
+    }
+    return null;
+  };
+
   const save = async () => {
     if (!editing) return;
+    const isCreate = editing.id === null;
+    const form = editing.form;
+    const invalid = validate(form, isCreate);
+    if (invalid) {
+      showToast(invalid, "error");
+      return;
+    }
+
     setBusy(true);
     try {
-      const form = editing.form;
+      // permissions 始终显式提交：公开模式为 []，受限模式为逐行解析后的角色
+      const permissions = form.accessMode === "restricted" ? parseRoleLines(form.rolesText) : [];
       const body: Record<string, unknown> = {
-        slug: form.slug,
-        displayName: form.displayName,
+        slug: form.slug.trim(),
+        displayName: form.displayName.trim(),
+        fileName: form.fileName.trim() || undefined,
         description: form.description,
         backendId: form.backendId,
-        objectKey: form.objectKey,
-        versionLabel: form.versionLabel || undefined,
-        sha256: form.sha256 || undefined,
-        permissions: parseRoleList(form.permissions),
+        objectKey: form.objectKey.trim(),
+        versionLabel: form.versionLabel.trim() || undefined,
+        sha256: form.sha256.trim() || undefined,
+        permissions,
         cachePolicy: form.cachePolicy,
       };
-      if (editing.id === null) {
+      if (!isCreate && form.revision !== undefined) body.revision = form.revision;
+      if (isCreate) {
         body.published = form.published;
         await postJson("/api/v1/admin/resources", body);
       } else {
@@ -129,7 +188,16 @@ function ResourcesPageInner() {
       setEditing(null);
       await load(offset);
     } catch (e) {
-      if (e instanceof ApiError) showToast(e.message, "error");
+      if (e instanceof ApiError) {
+        if (e.status === 409) {
+          // 表单基于旧 revision：拒绝覆盖他人改动，关闭表单并刷新列表，由管理员重新打开核对
+          showToast(t.admin.revisionConflict, "error");
+          setEditing(null);
+          await load(offset);
+        } else {
+          showToast(e.message, "error");
+        }
+      }
     } finally {
       setBusy(false);
     }
@@ -173,25 +241,30 @@ function ResourcesPageInner() {
         <GlassCard>
           <h2>{editing.id === null ? t.admin.publish : t.admin.editResource}</h2>
           <div className="form-grid">
-            <Field label={t.admin.slug} hint="/f/{slug} · /d/{slug}">
+            <Field label={t.admin.slug} hint={editing.id === null ? "/f/{slug} · /d/{slug}" : t.admin.slugImmutableHint}>
               <input
                 type="text"
                 value={editing.form.slug}
-                onChange={(e) => setEditing({ ...editing, form: { ...editing.form, slug: e.target.value } })}
+                disabled={editing.id !== null}
+                onChange={(e) => patchForm({ slug: e.target.value })}
               />
             </Field>
             <Field label={t.admin.displayName}>
+              <input type="text" value={editing.form.displayName} onChange={(e) => patchForm({ displayName: e.target.value })} />
+            </Field>
+            <Field
+              label={t.admin.fileName}
+              hint={editing.id === null ? t.admin.fileNameHintCreate : t.admin.fileNameHintEdit}
+            >
               <input
                 type="text"
-                value={editing.form.displayName}
-                onChange={(e) => setEditing({ ...editing, form: { ...editing.form, displayName: e.target.value } })}
+                placeholder="launcher-1.0.0.zip"
+                value={editing.form.fileName}
+                onChange={(e) => patchForm({ fileName: e.target.value })}
               />
             </Field>
             <Field label={t.admin.backend}>
-              <select
-                value={editing.form.backendId}
-                onChange={(e) => setEditing({ ...editing, form: { ...editing.form, backendId: e.target.value } })}
-              >
+              <select value={editing.form.backendId} onChange={(e) => patchForm({ backendId: e.target.value })}>
                 {backends.length === 0 ? <option value="">（{t.common.empty}）</option> : null}
                 {backends.map((b) => (
                   <option key={b.id} value={b.id}>
@@ -201,61 +274,59 @@ function ResourcesPageInner() {
                 ))}
               </select>
             </Field>
-            <Field label={t.admin.objectKey}>
+            <Field label={t.admin.objectKey} hint={t.admin.objectKeyHint}>
               <input
                 type="text"
                 placeholder="apps/launcher.zip"
                 value={editing.form.objectKey}
-                onChange={(e) => setEditing({ ...editing, form: { ...editing.form, objectKey: e.target.value } })}
+                onChange={(e) => patchForm({ objectKey: e.target.value })}
               />
             </Field>
             <Field label={t.admin.versionLabel}>
               <input
                 type="text"
                 value={editing.form.versionLabel}
-                onChange={(e) => setEditing({ ...editing, form: { ...editing.form, versionLabel: e.target.value } })}
+                onChange={(e) => patchForm({ versionLabel: e.target.value })}
               />
             </Field>
-            <Field label={t.admin.sha256}>
-              <input
-                type="text"
-                value={editing.form.sha256}
-                onChange={(e) => setEditing({ ...editing, form: { ...editing.form, sha256: e.target.value } })}
-              />
+            <Field label={t.admin.sha256} hint={t.admin.sha256Hint}>
+              <input type="text" value={editing.form.sha256} onChange={(e) => patchForm({ sha256: e.target.value })} />
             </Field>
-            <Field label={t.admin.permissions} hint={t.admin.permissionsHint}>
-              <input
-                type="text"
-                value={editing.form.permissions}
-                onChange={(e) => setEditing({ ...editing, form: { ...editing.form, permissions: e.target.value } })}
-              />
-            </Field>
-            <Field label={t.admin.cachePolicy}>
+            <Field label={t.admin.accessMode}>
               <select
-                value={editing.form.cachePolicy}
-                onChange={(e) => setEditing({ ...editing, form: { ...editing.form, cachePolicy: e.target.value } })}
+                value={editing.form.accessMode}
+                onChange={(e) => patchForm({ accessMode: e.target.value === "restricted" ? "restricted" : "public" })}
               >
+                <option value="public">{t.admin.accessPublic}</option>
+                <option value="restricted">{t.admin.accessRestricted}</option>
+              </select>
+            </Field>
+            <Field label={t.admin.cachePolicy} hint={t.admin.cachePolicyHint}>
+              <select value={editing.form.cachePolicy} onChange={(e) => patchForm({ cachePolicy: e.target.value })}>
                 <option value="public">{t.admin.cachePolicyPublic}</option>
                 <option value="no-store">{t.admin.cachePolicyNoStore}</option>
               </select>
             </Field>
           </div>
-          <Field label={t.admin.description}>
-            <textarea
-              value={editing.form.description}
-              onChange={(e) => setEditing({ ...editing, form: { ...editing.form, description: e.target.value } })}
-            />
-          </Field>
-          {editing.id !== null ? (
-            <p className="field-hint">
-              对象 Key 或后端变更时将重新采集 S3 元数据；permissions 为全量替换语义。
-            </p>
+          {editing.form.accessMode === "restricted" ? (
+            <Field label={t.admin.permissions} hint={t.admin.permissionsHint}>
+              <textarea
+                rows={4}
+                placeholder={"role-a\nrole-b"}
+                value={editing.form.rolesText}
+                onChange={(e) => patchForm({ rolesText: e.target.value })}
+              />
+            </Field>
           ) : null}
+          <Field label={t.admin.description}>
+            <textarea value={editing.form.description} onChange={(e) => patchForm({ description: e.target.value })} />
+          </Field>
+          {editing.id !== null ? <p className="field-hint">{t.admin.metadataHint}</p> : null}
           {editing.id === null ? (
-            <Field label="状态">
+            <Field label={t.admin.status}>
               <select
                 value={editing.form.published ? "1" : "0"}
-                onChange={(e) => setEditing({ ...editing, form: { ...editing.form, published: e.target.value === "1" } })}
+                onChange={(e) => patchForm({ published: e.target.value === "1" })}
               >
                 <option value="1">{t.admin.statusPublished}</option>
                 <option value="0">{t.admin.statusUnpublished}</option>
@@ -286,7 +357,7 @@ function ResourcesPageInner() {
                   <th>{t.admin.slug}</th>
                   <th>{t.admin.displayName}</th>
                   <th>{t.resource.fileSize}</th>
-                  <th>状态</th>
+                  <th>{t.admin.status}</th>
                   <th>{t.admin.permissions}</th>
                   <th>{t.resource.updatedAt}</th>
                   <th />
@@ -304,13 +375,17 @@ function ResourcesPageInner() {
                       </Badge>
                     </td>
                     <td className="wrap">
-                      {item.permissions.length === 0 ? t.resource.publicBadge : joinRoleList(item.permissions)}
+                      {item.accessMode === "restricted"
+                        ? item.permissions.length > 0
+                          ? item.permissions.join("、")
+                          : t.admin.restrictedNoRoles
+                        : t.resource.publicBadge}
                     </td>
                     <td>{formatDate(item.updatedAt)}</td>
                     <td>
                       <div className="actions" style={{ marginTop: 0 }}>
                         <Button variant="ghost" onClick={() => navigate(`/f/${item.slug}`)}>
-                          {t.resource.download.replace("文件", "")}
+                          {t.admin.detail}
                         </Button>
                         <Button
                           variant="ghost"
@@ -320,16 +395,19 @@ function ResourcesPageInner() {
                               form: {
                                 slug: item.slug,
                                 displayName: item.displayName,
+                                fileName: item.fileName,
                                 description: item.description,
                                 backendId: item.backendId,
                                 objectKey: item.objectKey,
                                 versionLabel: item.versionLabel ?? "",
                                 sha256: item.sha256 ?? "",
-                                permissions: joinRoleList(item.permissions),
-                                cachePolicy: ["public", "no-store"].includes(item.cachePolicy)
-                                  ? item.cachePolicy
-                                  : "no-store",
+                                rolesText: joinRoleLines(item.permissions),
+                                accessMode: item.accessMode === "restricted" || item.permissions.length > 0
+                                  ? "restricted"
+                                  : "public",
+                                cachePolicy: toCachePolicyOption(item.cachePolicy),
                                 published: item.published,
+                                revision: item.revision,
                               },
                             })
                           }

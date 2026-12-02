@@ -12,5 +12,6 @@ export async function securityHeaders(c: Context, next: Next): Promise<void> {
     status: c.res.status,
     statusText: c.res.statusText,
     headers,
+    encodeBody: "manual",
   });
 }

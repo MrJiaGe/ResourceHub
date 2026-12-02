@@ -33,34 +33,30 @@
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | id | TEXT PK | 内部 ID（uuid） |
-| slug | TEXT UNIQUE | 自定义 Slug（永久链接标识） |
+| slug | TEXT UNIQUE | 创建后不可修改的永久链接标识 |
 | display_name | TEXT | 展示名称 |
-| file_name | TEXT | 文件名 |
+| file_name | TEXT | 独立的对外文件名 |
 | file_size | INTEGER | 字节数 |
 | content_type | TEXT | 文件类型 |
 | description | TEXT | 文件描述 |
-| backend_id | TEXT FK→s3_backends.id | 所属后端 |
+| backend_id | TEXT FK→s3_backends.id | 所属后端，`ON DELETE RESTRICT` |
 | object_key | TEXT | S3 Object Key |
 | object_version | TEXT | 对象版本标识（HeadObject 的 ETag，去掉引号），参与缓存键 |
 | version_label | TEXT NULL | 可选版本号 |
 | sha256 | TEXT NULL | 可选完整性校验值 |
 | published | INTEGER | 发布状态（1=已发布） |
-| cache_policy | TEXT | 公开资源 HTTP 缓存策略：`public`（默认，public max-age=300）/ `no-store` / `private-no-store`（存量兼容，禁缓存）；受限资源恒定禁缓存，此字段不生效 |
+| published_at | TEXT NULL | 首次成功上架时间，旧记录无法回填时为空 |
+| access_mode | TEXT | `public` 或 `restricted`，默认受限 |
+| permissions_json | TEXT | 角色字符串数组，受限且无可用角色时拒绝 |
+| cache_policy | TEXT | Worker 内部缓存策略，`public` 允许，`no-store` 和旧值 `private-no-store` 禁用 |
+| revision | INTEGER | 更新时递增，用于检测编辑冲突 |
 | created_at / updated_at | TEXT | 时间戳 |
 
 索引：`UNIQUE(slug)`；`INDEX(backend_id)`。
 
-### resource_permissions — 资源访问权限
+### resource_slugs — 永久链接标识
 
-| 字段 | 类型 | 说明 |
-|---|---|---|
-| id | TEXT PK | 内部 ID |
-| resource_id | TEXT FK→resources.id | 资源 |
-| role | TEXT | 要求的角色（一行一角色） |
-
-- 无对应行 = 公开资源；有行 = 受限资源，需匹配任意一行角色（任意匹配 OR，已确认）；管理员自动放行（已确认）。
-- 权限管理接口采用**全量替换**语义：每次 PUT 资源时以 permissions 数组重建权限行。
-- 索引：`INDEX(resource_id)`；`UNIQUE(resource_id, role)`。
+`slug` 为主键。创建资源时在同一 D1 批次注册 Slug 并插入资源，删除资源时保留注册记录。权限数组与发布状态同存于 `resources`，更新和读取均使用同一条资源记录。
 
 ### sessions — 浏览器登录会话
 
@@ -95,3 +91,9 @@
 - `migrations/0001_*.sql` 起按序编号；本地用 `wrangler d1 migrations apply DB --local` 验证。
 - 生产迁移必须在用户明确授权后执行；自动部署流程中 Migration 处理方式见 DEPLOYMENT.md。
 - 回滚策略：破坏性变更前先备份（D1 导出）；新增列默认可空或有默认值，保证前向兼容。
+
+### 0004 资源完整性升级
+
+- 权限根据旧角色表迁移。有角色记录的资源为受限，无角色记录的资源沿用旧的公开判定。历史权限写入中断造成的空角色无法从现库辨别，迁移前应核对当前公开资源。
+- 原文件名等于完整 Object Key 时，替换为 `<slug>.download`。其余对外文件名保留。既有记录的首次上架时间未知，详情页回退显示更新时间。
+- 迁移保留当前 Slug 的归属。旧版已删除或改名的 Slug 无历史记录可供补录。资源引用缺失后端时迁移失败，须先查清并修复引用。缺少有效 ETag 的既有资源须重新上架后才可下载。

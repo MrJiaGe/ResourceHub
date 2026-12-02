@@ -21,6 +21,7 @@ export interface Env {
   SESSION_SECRET?: string;
   // S3 凭据加密（阶段 3）
   ENCRYPTION_KEY?: string;
+  S3_ALLOWED_HOSTS?: string;
   // 内部下载缓存 TTL（秒，阶段 5）
   CACHE_TTL?: string;
   [key: string]: unknown;
@@ -30,6 +31,7 @@ export interface Env {
 export interface AuthUser {
   /** 用户唯一身份：issuer|subject */
   subPair: string;
+  kind: "user" | "client";
   /** 从可信令牌解析出的角色 */
   roles: string[];
   /** 是否管理员（OIDC_ADMIN_ROLES 匹配） */

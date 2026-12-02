@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { ApiError, getJson } from "../api";
+import { ApiError, getJson, navigateToLogin } from "../api";
 import { Badge, ErrorState, GlassCard, Loading, t } from "../components/ui";
+import { useAuth } from "../context/AuthContext";
 import { formatDate, formatFileSize } from "../utils/format";
 
 interface PublicResourceInfo {
@@ -12,6 +13,7 @@ interface PublicResourceInfo {
   description: string;
   versionLabel: string | null;
   sha256: string | null;
+  publishedAt: string | null;
   updatedAt: string;
 }
 
@@ -22,8 +24,14 @@ type DetailState =
   | { status: "not_found" }
   | { status: "error" };
 
+/**
+ * 资源详情页：展示名称、文件名、大小、发布时间等信息并提供下载入口。
+ * 受限资源对匿名用户返回 404，因此 404 状态额外提供「登录后重试」并回跳本页。
+ * @param slug 资源永久链接标识（来自 /f/{slug}）
+ */
 export default function ResourcePage({ slug }: { slug: string }) {
   const [state, setState] = useState<DetailState>({ status: "loading" });
+  const { user, loading: authLoading } = useAuth();
 
   useEffect(() => {
     let cancelled = false;
@@ -36,6 +44,7 @@ export default function ResourcePage({ slug }: { slug: string }) {
         if (cancelled) return;
         if (e instanceof ApiError && e.status === 404) setState({ status: "not_found" });
         else if (e instanceof ApiError && e.status === 403) setState({ status: "forbidden" });
+        // 后端停用、存储不可用等 5xx：统一泛化提示，不透出内部原因
         else setState({ status: "error" });
       });
     return () => {
@@ -44,11 +53,31 @@ export default function ResourcePage({ slug }: { slug: string }) {
   }, [slug]);
 
   if (state.status === "loading") return <Loading />;
-  if (state.status === "not_found") return <ErrorState title={t.resource.notFoundTitle} hint={t.resource.notFoundHint} />;
-  if (state.status === "forbidden") return <ErrorState title={t.resource.forbiddenTitle} hint={t.resource.forbiddenHint} />;
-  if (state.status === "error") return <ErrorState title={t.resource.loadFailedTitle} hint={t.resource.loadFailedHint} />;
+
+  if (state.status === "not_found") {
+    return (
+      <ErrorState title={t.resource.notFoundTitle} hint={t.resource.notFoundHint}>
+        {!authLoading && !user ? (
+          <div className="actions">
+            <button type="button" className="btn btn-primary" onClick={() => navigateToLogin(`/f/${slug}`)}>
+              {t.resource.loginToRetry}
+            </button>
+          </div>
+        ) : null}
+      </ErrorState>
+    );
+  }
+
+  if (state.status === "forbidden") {
+    return <ErrorState title={t.resource.forbiddenTitle} hint={t.resource.forbiddenHint} />;
+  }
+
+  if (state.status === "error") {
+    return <ErrorState title={t.resource.loadFailedTitle} hint={t.resource.loadFailedHint} />;
+  }
 
   const info = state.info;
+
   return (
     <div className="container">
       <GlassCard>
@@ -68,6 +97,17 @@ export default function ResourcePage({ slug }: { slug: string }) {
           <div className="row">
             <span className="key">{t.resource.fileSize}</span>
             <span className="value">{formatFileSize(info.fileSize)}</span>
+          </div>
+          {/*
+            发布时间：publishedAt 为 null 表示历史记录无法恢复真实发布时间，
+            此时回退展示 updatedAt，并在值后标注来源，避免把更新时间当作发布时间。
+          */}
+          <div className="row">
+            <span className="key">{t.resource.publishedAt}</span>
+            <span className="value">
+              {formatDate(info.publishedAt ?? info.updatedAt)}
+              {info.publishedAt ? null : <span className="meta-note">{t.resource.publishedAtFallback}</span>}
+            </span>
           </div>
           <div className="row">
             <span className="key">{t.resource.updatedAt}</span>
@@ -91,9 +131,7 @@ export default function ResourcePage({ slug }: { slug: string }) {
           <a className="btn btn-primary btn-lg" href={`/d/${slug}`}>
             {t.resource.download}
           </a>
-          <p className="hint">
-            {state.access === "public" ? t.resource.publicHint : t.resource.grantedHint}
-          </p>
+          <p className="hint">{state.access === "public" ? t.resource.publicHint : t.resource.grantedHint}</p>
         </div>
       </GlassCard>
     </div>

@@ -34,6 +34,7 @@ let rsaPrivate: CryptoKey;
 let rsaPublicJwk: JsonWebKey & { kid?: string; alg?: string };
 let idTokenNonce = "nonce-123";
 let tokenResponses: Record<string, unknown> = {};
+let tokenResource: string | null = null;
 
 const metadata = {
   issuer: ISSUER,
@@ -56,6 +57,7 @@ const mockIdpFetch: typeof fetch = async (input, init) => {
     return Response.json({ keys: [rsaPublicJwk] });
   }
   if (url === metadata.token_endpoint) {
+    tokenResource = new URLSearchParams(init?.body?.toString()).get("resource");
     if (Object.keys(tokenResponses).length === 0) {
       return new Response("no mock token response", { status: 500 });
     }
@@ -137,6 +139,7 @@ describe("exchangeCode", () => {
       verifier: "v".repeat(64),
     });
     expect(tokens.accessToken).toBe("at-1");
+    expect(tokenResource).toBe(cfg.resource);
     expect(tokens.refreshToken).toBe("rt-1");
     expect(tokens.subject).toBe("user-1");
   });
@@ -169,6 +172,7 @@ describe("refreshTokens", () => {
     const ctx = await getIdpContext(cfg, mockIdpFetch);
     tokenResponses = { access_token: "at-new", token_type: "Bearer", refresh_token: "rt-new" };
     const refreshed = await refreshTokens(ctx, "rt-old");
+    expect(tokenResource).toBe(cfg.resource);
     expect(refreshed.accessToken).toBe("at-new");
     expect(refreshed.refreshToken).toBe("rt-new");
   });
@@ -189,6 +193,7 @@ describe("buildLogoutUrl", () => {
     const ctxWithoutLogout: typeof ctx = {
       config: ctx.config,
       jwksUri: ctx.jwksUri,
+      resource: ctx.resource,
       endSessionEndpoint: undefined,
     };
     expect(buildLogoutUrl(ctxWithoutLogout, cfg.siteUrl)).toBeNull();

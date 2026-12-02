@@ -52,6 +52,29 @@ export function navigateToLogin(returnTo: string): void {
   window.location.assign(`/api/v1/auth/login?return_to=${encodeURIComponent(returnTo)}`);
 }
 
-export function navigateToLogout(): void {
-  window.location.assign("/api/v1/auth/logout");
+/**
+ * 解析后端返回的登出跳转地址：允许站内相对路径与 http(s) 绝对地址
+ * （OIDC End Session Endpoint 可能位于 IdP 域），其余协议一律回落到首页。
+ * @param value 后端给出的跳转地址
+ * @returns 可安全导航的目标地址
+ */
+function resolveRedirect(value: string | undefined): string {
+  if (!value) return "/";
+  try {
+    const url = new URL(value, window.location.origin);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return "/";
+    return url.href;
+  } catch {
+    return "/";
+  }
+}
+
+/**
+ * 登出：POST /api/v1/auth/logout 销毁服务端会话，成功后导航到后端给出的地址。
+ * 请求体为空 JSON 对象，确保携带 application/json 以通过服务端的媒体类型校验。
+ * 失败时抛出 ApiError，由调用方展示可见错误（旧会话可能仍然有效）。
+ */
+export async function logout(): Promise<void> {
+  const json = await postJson<{ redirectTo?: string }>("/api/v1/auth/logout", {});
+  window.location.assign(resolveRedirect(json?.redirectTo));
 }

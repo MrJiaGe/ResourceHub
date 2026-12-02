@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDate, formatFileSize, joinRoleList, parseRoleList } from "./format";
+import { formatDate, formatFileSize, joinRoleLines, joinRoleList, parseRoleLines, parseRoleList } from "./format";
 
 describe("formatFileSize", () => {
   it("字节与边界", () => {
@@ -52,5 +52,27 @@ describe("parseRoleList / joinRoleList", () => {
   it("往返一致", () => {
     const roles = ["a", "b"];
     expect(parseRoleList(joinRoleList(roles))).toEqual(roles);
+  });
+});
+
+describe("parseRoleLines / joinRoleLines", () => {
+  it("逐行解析、去空白、去重", () => {
+    expect(parseRoleLines("admin\neditor\nadmin\n\n  ")).toEqual(["admin", "editor"]);
+    expect(parseRoleLines("")).toEqual([]);
+    expect(parseRoleLines("\n\n")).toEqual([]);
+  });
+
+  it("保留角色名内的逗号", () => {
+    expect(parseRoleLines("role,a\nrole,b")).toEqual(["role,a", "role,b"]);
+  });
+
+  it("join 为逐行输出", () => {
+    expect(joinRoleLines(["admin", "editor"])).toBe("admin\neditor");
+    expect(joinRoleLines([])).toBe("");
+  });
+
+  it("往返一致（含逗号角色名）", () => {
+    const roles = ["role,a", "role-b"];
+    expect(parseRoleLines(joinRoleLines(roles))).toEqual(roles);
   });
 });

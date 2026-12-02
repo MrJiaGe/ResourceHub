@@ -35,8 +35,15 @@ function toInt(value: string | undefined, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
-function trimTrailingSlash(value: string): string {
-  return value.replace(/\/+$/, "");
+/** SITE_URL 使用站点的唯一公开 Origin，开发环境允许本机 HTTP。 */
+export function getSiteOrigin(value?: string): string {
+  const url = URL.parse(value?.trim() ?? "");
+  const localHttp = url?.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (!url || (url.protocol !== "https:" && !localHttp) || url.username || url.password ||
+      url.pathname !== "/" || url.search || url.hash) {
+    throw new ConfigError("SITE_URL 必须是站点的绝对 Origin");
+  }
+  return url.origin;
 }
 
 /**
@@ -58,9 +65,14 @@ export function getAuthConfig(env: Env): AuthConfig {
     throw new ConfigError(`认证配置缺失: ${missing.join(", ")}`);
   }
 
-  const issuer = trimTrailingSlash(env.OIDC_ISSUER!);
-  if (!issuer.startsWith("https://")) {
+  const issuer = env.OIDC_ISSUER!.trim();
+  const issuerUrl = URL.parse(issuer);
+  if (issuerUrl?.protocol !== "https:" || issuerUrl.username || issuerUrl.password || issuerUrl.search || issuerUrl.hash) {
     throw new ConfigError("OIDC_ISSUER 必须是 https 地址");
+  }
+
+  if (env.OIDC_AUDIENCE === env.OIDC_CLIENT_ID) {
+    throw new ConfigError("OIDC_AUDIENCE 必须是独立的 API Resource 标识");
   }
 
   const adminRoles = splitList(env.OIDC_ADMIN_ROLES);
@@ -86,6 +98,6 @@ export function getAuthConfig(env: Env): AuthConfig {
     allowedAlgorithms: allowedAlgorithms.length > 0 ? allowedAlgorithms : ["RS256", "ES256", "ES384"],
     clockTolerance: toInt(env.OIDC_CLOCK_TOLERANCE, 60),
     sessionTtl: toInt(env.SESSION_TTL, 86400),
-    siteUrl: trimTrailingSlash(env.SITE_URL!),
+    siteUrl: getSiteOrigin(env.SITE_URL),
   };
 }

@@ -72,11 +72,13 @@ async function signAndFetch(
   method: "GET" | "HEAD",
   objectKey: string,
   fetchImpl: S3FetchLike,
+  headers?: Record<string, string>,
 ): Promise<Response> {
   const url = buildObjectUrl(credentials.endpoint, credentials.bucket, objectKey, credentials.pathStyle);
   const signer = new AwsV4Signer({
     method,
     url: url.toString(),
+    headers,
     accessKeyId: credentials.accessKeyId,
     secretAccessKey: credentials.secretAccessKey,
     service: "s3",
@@ -86,25 +88,34 @@ async function signAndFetch(
   return fetchImpl(signed.url, { method: signed.method, headers: signed.headers, redirect: "manual", body: null });
 }
 
+/** 接受 S3 的强 ETag，返回未加引号的值供存储。 */
+export function parseObjectETag(header: string | null): string | undefined {
+  if (!header) return undefined;
+  const value = header.startsWith('"') && header.endsWith('"') ? header.slice(1, -1) : header;
+  return /^[\x21\x23-\x7e]{1,256}$/.test(value) ? value : undefined;
+}
+
 /** HeadObject：采集对象元数据；失败信息通用化 */
 export async function headObject(
   credentials: S3RequestCredentials,
   objectKey: string,
   fetchImpl: S3FetchLike = fetch,
+  headers?: Record<string, string>,
 ): Promise<ObjectMetadataResult> {
   try {
-    const res = await signAndFetch(credentials, "HEAD", objectKey, fetchImpl);
+    const res = await signAndFetch(credentials, "HEAD", objectKey, fetchImpl, headers);
     if (res.status < 200 || res.status >= 300) {
+      await res.body?.cancel().catch(() => undefined);
       return { ok: false, status: res.status };
     }
     const sizeHeader = res.headers.get("content-length");
-    const size = sizeHeader ? Number.parseInt(sizeHeader, 10) : undefined;
+    const size = sizeHeader && /^\d+$/.test(sizeHeader) ? Number(sizeHeader) : undefined;
     return {
       ok: true,
       status: res.status,
-      size: size !== undefined && Number.isFinite(size) ? size : undefined,
+      size: size !== undefined && Number.isSafeInteger(size) ? size : undefined,
       contentType: res.headers.get("content-type") ?? undefined,
-      etag: res.headers.get("etag")?.replaceAll('"', "") ?? undefined,
+      etag: parseObjectETag(res.headers.get("etag")) ?? undefined,
       lastModified: res.headers.get("last-modified") ?? undefined,
     };
   } catch {
@@ -119,17 +130,5 @@ export async function getObject(
   fetchImpl: S3FetchLike = fetch,
   extraHeaders?: Record<string, string>,
 ): Promise<Response> {
-  const method = "GET";
-  const url = buildObjectUrl(credentials.endpoint, credentials.bucket, objectKey, credentials.pathStyle);
-  const signer = new AwsV4Signer({
-    method,
-    url: url.toString(),
-    headers: extraHeaders,
-    accessKeyId: credentials.accessKeyId,
-    secretAccessKey: credentials.secretAccessKey,
-    service: "s3",
-    region: credentials.region,
-  });
-  const signed = await signer.sign();
-  return fetchImpl(signed.url, { method: signed.method, headers: signed.headers, redirect: "manual", body: null });
+  return signAndFetch(credentials, "GET", objectKey, fetchImpl, extraHeaders);
 }

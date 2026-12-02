@@ -12,6 +12,7 @@ export class OidcError extends Error {
 export interface IdpContext {
   config: oidc.Configuration;
   jwksUri: string;
+  resource: string;
   endSessionEndpoint?: string;
 }
 
@@ -26,13 +27,14 @@ export function getIdpContext(cfg: AuthConfig, fetchImpl?: typeof fetch): Promis
   if (fetchImpl) {
     return discoverIdp(cfg, fetchImpl);
   }
-  let p = idpCache.get(cfg.issuer);
+  const cacheKey = JSON.stringify([cfg.issuer, cfg.clientId, cfg.resource]);
+  let p = idpCache.get(cacheKey);
   if (!p) {
     p = discoverIdp(cfg).catch((e) => {
-      idpCache.delete(cfg.issuer);
+      idpCache.delete(cacheKey);
       throw e;
     });
-    idpCache.set(cfg.issuer, p);
+    idpCache.set(cacheKey, p);
   }
   return p;
 }
@@ -50,6 +52,7 @@ async function discoverIdp(cfg: AuthConfig, fetchImpl?: typeof fetch): Promise<I
   return {
     config,
     jwksUri: metadata.jwks_uri,
+    resource: cfg.resource,
     endSessionEndpoint: metadata.end_session_endpoint,
   };
 }
@@ -96,7 +99,7 @@ export async function exchangeCode(
     expectedState: expected.state,
     expectedNonce: expected.nonce,
     pkceCodeVerifier: expected.verifier,
-  });
+  }, { resource: ctx.resource });
   const claims = tokens.claims();
   if (!claims?.sub) {
     throw new OidcError("令牌响应缺少 ID Token sub");
@@ -115,7 +118,7 @@ export interface RefreshedTokens {
 
 /** 使用 Refresh Token 换取新的 Access Token（IDP 返回新 refresh_token 时一并旋转） */
 export async function refreshTokens(ctx: IdpContext, refreshToken: string): Promise<RefreshedTokens> {
-  const tokens = await oidc.refreshTokenGrant(ctx.config, refreshToken);
+  const tokens = await oidc.refreshTokenGrant(ctx.config, refreshToken, { resource: ctx.resource });
   if (!tokens.access_token) {
     throw new OidcError("刷新响应缺少 access_token");
   }

@@ -17,7 +17,7 @@
 | OIDC_ISSUER | 可信 Issuer | 必填 |
 | OIDC_CLIENT_ID | OIDC 客户端 ID | 必填 |
 | OIDC_AUDIENCE | 资源 API Audience；使用 Logto 时为 API Resource 标识（不注册 Resource 会签发不透明令牌，平台拒绝，Fail closed） | 必填 |
-| OIDC_RESOURCE | 授权请求携带的 resource indicator（Logto 场景通常与 OIDC_AUDIENCE 相同） | 可省略（默认取 OIDC_AUDIENCE） |
+| OIDC_RESOURCE | 授权请求携带的 resource indicator（授权、换码和刷新均传递，Logto 场景通常与 OIDC_AUDIENCE 相同） | 可省略（默认取 OIDC_AUDIENCE） |
 | OIDC_SCOPES | 申请的 Scope | `openid profile` |
 | OIDC_ROLES_CLAIM | 角色 Claim 路径；Logto 需经 getCustomJwtClaims 将角色注入 Access Token（默认 roles 仅在 ID Token，见 DECISIONS.md D6） | `roles` |
 | OIDC_ADMIN_ROLES | 管理员角色列表（逗号分隔）；管理员判定 = 已验证令牌角色（OIDC_ROLES_CLAIM）与该列表取交集，无独立 admin 声明 | 必填 |
@@ -57,3 +57,9 @@ S3 后端与加密凭据、资源记录、访问权限、发布状态、缓存�
 ## OIDC_ROLES_CLAIM 路径语法
 
 点号分隔的 Claim 路径，如 `roles`、`groups`、`realm_access.roles`、`resource_access.{client_id}.roles`。路径中含特殊字符的 Claim 名暂不支持（在设计定稿时明确转义规则）。解析结果统一为字符串数组；解析失败按无角色处理（默认拒绝）。
+
+## 存储出站范围
+
+`S3_ALLOWED_HOSTS` 可选，填写逗号分隔的可信 S3 基础 Endpoint 主机名。虚拟主机寻址会追加 Bucket 子域。系统拒绝 IP 字面量、局域网名称和 URL 用户信息，回源拒绝跟随重定向。对生产部署建议限定到受信任的存储域名。未配置名单时，公开 DNS 主机名可由管理员动态绑定。URL 校验无法验证 DNS 最终解析到的地址。
+
+`SITE_URL` 使用绝对 Origin，域名应与管理员打开站点的域名一致。仅本机环回地址允许 HTTP。OIDC API Audience 必须与客户端 ID 分离。程序化访问需使用 RFC 9068 类型的 JWT Access Token（`typ=at+jwt`、`client_id`、`sub`、`exp`），并符合 [INTEGRATION.md](INTEGRATION.md) 的主体约定。

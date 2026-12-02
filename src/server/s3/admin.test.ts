@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { Hono } from "hono";
-import { env, SELF } from "cloudflare:test";
+import { env, SELF, applyD1Migrations } from "cloudflare:test";
 import { requireAdmin } from "../auth/middleware";
 import {
   ConflictError,
@@ -26,30 +26,10 @@ const input = {
   pathStyle: true,
 };
 
-const TABLES = `
-CREATE TABLE IF NOT EXISTS s3_backends (
-  id TEXT PRIMARY KEY, name TEXT NOT NULL, endpoint TEXT NOT NULL, region TEXT NOT NULL,
-  bucket TEXT NOT NULL, access_key_id TEXT NOT NULL, secret_encrypted TEXT NOT NULL,
-  path_style INTEGER NOT NULL DEFAULT 1, enabled INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_s3_backends_name ON s3_backends (name);`;
-const RESOURCES_TABLE = `
-CREATE TABLE IF NOT EXISTS resources (
-  id TEXT PRIMARY KEY, slug TEXT NOT NULL, display_name TEXT NOT NULL, file_name TEXT NOT NULL,
-  file_size INTEGER NOT NULL DEFAULT 0, content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
-  description TEXT NOT NULL DEFAULT '', backend_id TEXT NOT NULL, object_key TEXT NOT NULL,
-  object_version TEXT NOT NULL DEFAULT '', version_label TEXT, sha256 TEXT,
-  published INTEGER NOT NULL DEFAULT 0, cache_policy TEXT NOT NULL DEFAULT 'default',
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-);`;
-
 beforeEach(async () => {
-  await env.DB.prepare(TABLES).run();
-  await env.DB.prepare(RESOURCES_TABLE).run();
-  // 存储隔离按文件生效，每个测试前清空数据保证独立性
-  await env.DB.prepare("DELETE FROM s3_backends").run();
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
   await env.DB.prepare("DELETE FROM resources").run();
+  await env.DB.prepare("DELETE FROM s3_backends").run();
 });
 
 describe("requireAdmin 中间件", () => {
@@ -64,8 +44,13 @@ describe("requireAdmin 中间件", () => {
   }
 
   it("管理员用户放行", async () => {
-    const res = await makeApp({ subPair: "i|s", roles: ["admin"], isAdmin: true }).request("/guarded");
+    const res = await makeApp({ kind: "user", subPair: "i|s", roles: ["admin"], isAdmin: true }).request("/guarded");
     expect(res.status).toBe(200);
+  });
+
+  it("管理员角色不能授予机器主体管理权限", async () => {
+    const res = await makeApp({ kind: "client", subPair: "i|app", roles: ["admin"], isAdmin: true }).request("/guarded");
+    expect(res.status).toBe(403);
   });
 
   it("无用户拒绝", async () => {
@@ -74,17 +59,15 @@ describe("requireAdmin 中间件", () => {
   });
 
   it("非管理员拒绝（前端隐藏入口不是安全机制）", async () => {
-    const res = await makeApp({ subPair: "i|s", roles: ["viewer"], isAdmin: false }).request("/guarded");
+    const res = await makeApp({ kind: "user", subPair: "i|s", roles: ["viewer"], isAdmin: false }).request("/guarded");
     expect(res.status).toBe(403);
   });
 });
 
 describe("S3 后端 CRUD", () => {
-  it("未配置 OIDC 时管理接口返回 503（fail closed，不放行）", async () => {
+  it("未认证时管理接口返回 401", async () => {
     const res = await SELF.fetch("https://example.com/api/v1/admin/backends");
-    expect(res.status).toBe(503);
-    const json = (await res.json()) as { error: { code: string } };
-    expect(json.error.code).toBe("config_error");
+    expect(res.status).toBe(401);
   });
 
   it("创建并列表：不返回 Secret，仅标记 hasSecret", async () => {

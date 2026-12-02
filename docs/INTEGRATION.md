@@ -4,7 +4,7 @@
 
 ## 认证方式
 
-ResourceHub 只接受 **Access Token（JWT）**，不接受用户名密码或签名 URL。令牌通过请求头传递：
+ResourceHub 只接受 **JWT Access Token（RFC 9068，`typ=at+jwt`）**，不接受用户名密码或签名 URL。令牌通过请求头传递：
 
 ```
 Authorization: Bearer <ACCESS_TOKEN>
@@ -16,15 +16,15 @@ Authorization: Bearer <ACCESS_TOKEN>
 
 通过你的 OIDC 身份提供商（如 Logto）签发的 Access Token：
 
-- 授权请求必须携带 **API Resource**（resource indicator），否则签发的是不透明令牌，ResourceHub 将拒绝（401）。
+- 向 Logto 请求授权、换码和刷新时都携带同一个 **API Resource**。令牌必须包含 `exp`、`sub`、`client_id`，Audience 必须匹配部署配置的独立 API Resource。
 - 受限资源要求特定角色：角色由 IDP 管理员配置并注入 Access Token（如 Logto 的 getCustomJwtClaims）；任意匹配一个所需角色即可访问。
 
 ### M2M 令牌（机器对机器）
 
 Logto M2M 应用可通过 client credentials 获取令牌。**能力边界（如实声明）**：
 
-- M2M 令牌默认没有用户角色 → 仅能访问**公开资源**。
-- 受限资源访问需要 IDP 侧在自定义 Claims 中为该 M2M 令牌注入所需角色（理论可行，需实测确认后使用）。
+- M2M 令牌可通过程序化接口取得公开资源地址。管理接口及受限资源仅接受用户主体。
+- IdP 须让客户端凭据令牌使用 `sub == client_id`，或为其签发 `grant_type=client_credentials` 或 `gty=client-credentials` 声明。Logto 使用客户端标识作为 M2M 主体。
 
 ## 调用流程
 
@@ -88,3 +88,5 @@ curl -L -C - -H "Authorization: Bearer <ACCESS_TOKEN>" -o launcher.zip https://d
 ## 令牌有效期说明（如实声明）
 
 ResourceHub 在边缘节点离线验签 JWT。用户角色在 IDP 被撤销后，**已签发且未过期的令牌在有效期内仍可能被接受**——请设置合理的令牌有效期并在业务侧评估风险。
+
+更新客户端应保存初次下载响应的强 ETag，续传时发送 `If-Range`。收到 200 时以完整响应替换临时文件，收到 206 时才追加。上架后直接覆盖 S3 同名对象时，请重新编辑或上架以采集新 ETag。收到 503 时应重试并检查是否已重新发布。

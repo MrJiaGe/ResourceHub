@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SELF } from "cloudflare:test";
+import { env, SELF, applyD1Migrations, type D1Migration } from "cloudflare:test";
 import { sanitizeReturnTo } from "./routes/auth";
 
 describe("sanitizeReturnTo", () => {
@@ -29,17 +29,23 @@ describe("认证路由（未配置 OIDC 时的 Fail closed 行为）", () => {
     expect(json.error.code).toBe("config_error");
   });
 
-  it("未配置 OIDC 时 /me 返回 503 配置错误", async () => {
+  it("没有浏览器会话时 /me 返回 401", async () => {
     const res = await SELF.fetch("https://example.com/api/v1/auth/me");
-    expect(res.status).toBe(503);
-    const json = (await res.json()) as { error: { code: string } };
-    expect(json.error.code).toBe("config_error");
+    expect(res.status).toBe(401);
   });
 
-  it("未配置 OIDC 时 /logout 返回 503 配置错误", async () => {
-    const res = await SELF.fetch("https://example.com/api/v1/auth/logout", { method: "POST", redirect: "manual" });
-    expect(res.status).toBe(503);
-    const json = (await res.json()) as { error: { code: string } };
-    expect(json.error.code).toBe("config_error");
+  it("登出校验 Origin，同源请求可在 IdP 未配置时清除本地会话", async () => {
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS as D1Migration[]);
+    await env.DB.prepare("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)")
+      .bind("demo-session", "issuer|user", "test", "2099-01-01", "2026-01-01").run();
+    const res = await SELF.fetch("https://example.com/api/v1/auth/logout", { method: "POST" });
+    expect(res.status).toBe(403);
+    const logout = await SELF.fetch("https://example.com/api/v1/auth/logout", {
+      method: "POST", headers: { Origin: "https://example.com", Cookie: "rh_session=demo-session" },
+    });
+    expect(logout.status).toBe(200);
+    expect(await logout.json()).toEqual({ redirectTo: "/" });
+    expect(logout.headers.get("Set-Cookie")).toContain("Max-Age=0");
+    expect(await env.DB.prepare("SELECT id FROM sessions WHERE id = ?").bind("demo-session").first()).toBeNull();
   });
 });

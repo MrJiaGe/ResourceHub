@@ -1,5 +1,12 @@
 # 项目状态
 
+## 阶段 8 审查修复（2026-12-03）
+
+- 资源权限、对象和发布状态改用原子记录。新增 D1 升级迁移、后端引用约束、永久 Slug 注册及发布版本约束。
+- Worker 优先处理 `/api/*` 和 `/d/*`。下载统一禁止下游缓存，内部写缓存与客户端流式传输并行。上架和编辑时刷新对象元数据。
+- 浏览器换码和刷新显式传递 API Resource，回调在建会话前校验 Access Token。退出通过同源 POST 撤销本地会话。管理写入口校验来源，程序化验签区分用户与机器。
+- 历史故障见下文。本轮仍须使用真实 Logto 和 S3 验证登录、刷新、下载、断点续传和部署环境资源限制。
+
 更新时间：2026-12-02。本文件为启动报告的持久化载体，随开发持续更新。
 
 ## 当前阶段
@@ -118,7 +125,7 @@
 ## 已知缺陷
 
 1. **已修复（待回归确认）**：`wrangler.jsonc` 缺少 `assets.run_worker_first`，导致带 `Sec-Fetch-Mode: navigate` 的浏览器导航请求访问 `/api/*` 时被静态资源 SPA 回落截获（返回 index.html），Worker 路由不执行——登录跳转在真实浏览器中显示 SPA 404 页。已在 assets 配置加 `run_worker_first: ["/api/*"]` 修复，curl 带 navigate 头复验 302 正常（实际测试已确认）。生产部署同样需要该配置。
-2. **未解决（阶段 8 续查）**：真实 Logto 登录回调 `/auth/callback` 已返回 302（回调处理成功），但随后的 `/auth/me` 会话验证报 `TokenVerifyError: 令牌验证失败（JWT_VERIFY_FAILED）`，位于 `jwt.ts:47 verifyAccessToken`（经 `middleware.ts:63 sessionAuthUser`）。怀疑方向：a) Logto 签发不透明令牌（API Resource 未注册/未匹配，需核对 Logto Console 的 API 资源标识与 getCustomJwtClaims 配置）；b) 令牌 aud 与 OIDC_AUDIENCE 不匹配；c) 算法/JWKS 问题。已在 wrangler dev 日志中复现，可稳定调查。
+2. **历史记录（已修换码/刷新资源参数，真实租户待复验）**：真实 Logto 登录回调 `/auth/callback` 已返回 302（回调处理成功），但随后的 `/auth/me` 会话验证报 `TokenVerifyError: 令牌验证失败（JWT_VERIFY_FAILED）`，位于 `jwt.ts:47 verifyAccessToken`（经 `middleware.ts:63 sessionAuthUser`）。怀疑方向：a) Logto 签发不透明令牌（API Resource 未注册/未匹配，需核对 Logto Console 的 API 资源标识与 getCustomJwtClaims 配置）；b) 令牌 aud 与 OIDC_AUDIENCE 不匹配；c) 算法/JWKS 问题。已在 wrangler dev 日志中复现，可稳定调查。
 
 ## 待办：Logto 配置清单（真实联调前置，由用户在 IDP 操作）
 

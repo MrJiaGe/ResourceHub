@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { navigateToLogin, navigateToLogout } from "./api";
+import { ApiError, navigateToLogin } from "./api";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { SiteProvider, useSite } from "./context/SiteContext";
-import { Button, ErrorState, ToastProvider, t } from "./components/ui";
+import { Button, ErrorState, ToastProvider, t, useToast } from "./components/ui";
 import { matchRoute, navigate, usePathname } from "./router";
 import Home from "./pages/Home";
 import ResourcePage from "./pages/ResourcePage";
@@ -18,8 +18,10 @@ function applyTheme(theme: Theme): void {
 
 function Header() {
   const site = useSite();
-  const { user, loading } = useAuth();
+  const { user, loading, logout } = useAuth();
+  const { showToast } = useToast();
   const pathname = usePathname();
+  const [loggingOut, setLoggingOut] = useState(false);
   const [theme, setTheme] = useState<Theme>(() => {
     const saved = localStorage.getItem("theme");
     if (saved === "light" || saved === "dark") return saved;
@@ -34,6 +36,18 @@ function Header() {
     const next: Theme = theme === "dark" ? "light" : "dark";
     localStorage.setItem("theme", next);
     setTheme(next);
+  };
+
+  const onLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await logout();
+    } catch (e) {
+      // 登出失败不可静默：旧会话可能仍然有效
+      const message = e instanceof ApiError ? e.message : "登出失败，请稍后重试";
+      showToast(`登出失败：${message}`, "error");
+      setLoggingOut(false);
+    }
   };
 
   const onLink = (path: string) => (e: React.MouseEvent) => {
@@ -57,7 +71,7 @@ function Header() {
         {theme === "dark" ? "浅色" : "深色"}
       </Button>
       {!loading && user ? (
-        <Button variant="ghost" onClick={() => navigateToLogout()}>
+        <Button variant="ghost" onClick={() => void onLogout()} disabled={loggingOut}>
           {t.site.logout}
         </Button>
       ) : null}

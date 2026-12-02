@@ -2,7 +2,8 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { ConfigError } from "../auth/config";
-import { requireAdmin, requireAnyAuth } from "../auth/middleware";
+import { requireAdmin, requireAnyAuth, readBearerToken } from "../auth/middleware";
+import { isTrustedBrowserOrigin } from "../auth/browser";
 import {
   ConflictError,
   createBackend,
@@ -27,7 +28,14 @@ import type { AppEnv } from "../types";
 export const adminRoute = new Hono<AppEnv>();
 
 // 所有管理路由统一叠加：任一身份认证（会话或 Bearer）+ 管理员角色
-adminRoute.use("*", requireAnyAuth(), requireAdmin());
+adminRoute.use("*", requireAnyAuth(), requireAdmin(), async (c, next) => {
+  c.header("Cache-Control", "private, no-store");
+  const readOnly = ["GET", "HEAD", "OPTIONS"].includes(c.req.method);
+  if (!readOnly && !readBearerToken(c.req.raw) && !isTrustedBrowserOrigin(c.env.SITE_URL, c.req.raw)) {
+    return c.json({ error: { code: "forbidden", message: "请求来源校验失败" } }, 403);
+  }
+  await next();
+});
 
 function errorResponse(c: Context<AppEnv>, e: unknown): Response {
   if (e instanceof ValidationError) {
@@ -48,9 +56,11 @@ function errorResponse(c: Context<AppEnv>, e: unknown): Response {
 }
 
 async function parseJsonBody(c: Context<AppEnv>): Promise<Record<string, unknown> | null> {
+  const mediaType = c.req.header("Content-Type")?.split(";", 1)[0].trim().toLowerCase();
+  if (mediaType !== "application/json") return null;
   try {
     const body = await c.req.json();
-    return body && typeof body === "object" ? (body as Record<string, unknown>) : null;
+    return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
   } catch {
     return null;
   }
@@ -175,12 +185,13 @@ adminRoute.post("/resources", async (c) => {
       {
         slug: body.slug as string,
         displayName: body.displayName as string,
+        fileName: body.fileName as string | undefined,
         description: body.description as string | undefined,
         backendId: body.backendId as string,
         objectKey: body.objectKey as string,
         versionLabel: body.versionLabel as string | undefined,
         sha256: body.sha256 as string | undefined,
-        permissions: body.permissions as string[] | undefined,
+        permissions: body.permissions as string[],
         published: body.published as boolean | undefined,
         cachePolicy: body.cachePolicy as string | undefined,
       },
@@ -203,13 +214,15 @@ adminRoute.put("/resources/:id", async (c) => {
       {
         slug: body.slug as string,
         displayName: body.displayName as string,
+        fileName: body.fileName as string | undefined,
         description: body.description as string | undefined,
         backendId: body.backendId as string,
         objectKey: body.objectKey as string,
         versionLabel: body.versionLabel as string | undefined,
         sha256: body.sha256 as string | undefined,
-        permissions: body.permissions as string[] | undefined,
+        permissions: body.permissions as string[],
         cachePolicy: body.cachePolicy as string | undefined,
+        revision: body.revision as number | undefined,
       },
     );
     return c.json({ resource: summary });
@@ -225,7 +238,7 @@ adminRoute.patch("/resources/:id/published", async (c) => {
     return errorResponse(c, new ValidationError("请求体需包含布尔字段 published"));
   }
   try {
-    return c.json({ resource: await setResourcePublished(c.env.DB, c.req.param("id"), body.published) });
+    return c.json({ resource: await setResourcePublished(c.env.DB, c.env, c.req.param("id"), body.published) });
   } catch (e) {
     return errorResponse(c, e);
   }

@@ -5,12 +5,13 @@ describe("buildCacheKey", () => {
   it("键包含 backendId、objectVersion 与编码后的 objectKey", () => {
     const req = buildCacheKey("backend-1", "apps/launcher.zip", "abc123");
     expect(req.method).toBe("GET");
-    expect(req.url).toBe(`https://${CACHE_INTERNAL_HOST}/v1/backend-1/abc123/apps%2Flauncher.zip`);
+    expect(req.url).toBe(`https://${CACHE_INTERNAL_HOST}/v2/%3Abackend-1/%3A/%3Aabc123/%3Aapps%2Flauncher.zip`);
   });
 
-  it("objectVersion 缺失时回退 nover", () => {
-    const req = buildCacheKey("backend-1", "apps/launcher.zip", "");
-    expect(req.url).toContain("/nover/");
+  it("独立编码各字段，且后端修订不同产生不同键", () => {
+    const key = buildCacheKey("backend-1", "apps/launcher.zip", "../v1?#", "rev-1");
+    expect(key.url).toContain("/%3A..%2Fv1%3F%23/");
+    expect(buildCacheKey("backend-1", "apps/launcher.zip", "../v1?#", "rev-2").url).not.toBe(key.url);
   });
 });
 

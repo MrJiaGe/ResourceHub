@@ -1,32 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { env } from "cloudflare:test";
+import { env, applyD1Migrations, type D1Migration } from "cloudflare:test";
 import { encryptSecret } from "../s3/crypto";
 import { handleDownload } from "../download/engine";
 import type { Env } from "../types";
 
 const encEnv = { ...env, ENCRYPTION_KEY: "test-encryption-key" } as Env;
-
-const TABLES = `
-CREATE TABLE IF NOT EXISTS s3_backends (
-  id TEXT PRIMARY KEY, name TEXT NOT NULL, endpoint TEXT NOT NULL, region TEXT NOT NULL,
-  bucket TEXT NOT NULL, access_key_id TEXT NOT NULL, secret_encrypted TEXT NOT NULL,
-  path_style INTEGER NOT NULL DEFAULT 1, enabled INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_s3_backends_name ON s3_backends (name);`;
-const RESOURCES_TABLE = `
-CREATE TABLE IF NOT EXISTS resources (
-  id TEXT PRIMARY KEY, slug TEXT NOT NULL, display_name TEXT NOT NULL, file_name TEXT NOT NULL,
-  file_size INTEGER NOT NULL DEFAULT 0, content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
-  description TEXT NOT NULL DEFAULT '', backend_id TEXT NOT NULL, object_key TEXT NOT NULL,
-  object_version TEXT NOT NULL DEFAULT '', version_label TEXT, sha256 TEXT,
-  published INTEGER NOT NULL DEFAULT 0, cache_policy TEXT NOT NULL DEFAULT 'default',
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-);`;
-const PERMISSIONS_TABLE = `
-CREATE TABLE IF NOT EXISTS resource_permissions (
-  id TEXT PRIMARY KEY, resource_id TEXT NOT NULL, role TEXT NOT NULL
-);`;
 
 interface SeedOptions {
   resourceSlug: string;
@@ -40,12 +18,9 @@ interface SeedOptions {
 }
 
 async function seed(options: SeedOptions): Promise<void> {
-  await env.DB.prepare(TABLES).run();
-  await env.DB.prepare(RESOURCES_TABLE).run();
-  await env.DB.prepare(PERMISSIONS_TABLE).run();
-  await env.DB.prepare("DELETE FROM s3_backends").run();
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS as D1Migration[]);
   await env.DB.prepare("DELETE FROM resources").run();
-  await env.DB.prepare("DELETE FROM resource_permissions").run();
+  await env.DB.prepare("DELETE FROM s3_backends").run();
 
   const secretEncrypted = await encryptSecret(encEnv, "SECRET-VALUE");
   const now = new Date().toISOString();
@@ -69,7 +44,7 @@ async function seed(options: SeedOptions): Promise<void> {
     .run();
   await env.DB
     .prepare(
-      "INSERT INTO resources (id, slug, display_name, file_name, file_size, content_type, description, backend_id, object_key, object_version, published, cache_policy, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO resources (id, slug, display_name, file_name, file_size, content_type, description, backend_id, object_key, object_version, published, access_mode, permissions_json, cache_policy, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(
       "res-1",
@@ -83,17 +58,13 @@ async function seed(options: SeedOptions): Promise<void> {
       options.objectKey ?? "apps/launcher.zip",
       options.objectVersion,
       options.published ? 1 : 0,
+      options.permissions.length ? "restricted" : "public",
+      JSON.stringify(options.permissions),
       options.cachePolicy ?? "public",
       now,
       now,
     )
     .run();
-  for (const role of options.permissions) {
-    await env.DB
-      .prepare("INSERT INTO resource_permissions (id, resource_id, role) VALUES (?, ?, ?)")
-      .bind(crypto.randomUUID(), "res-1", role)
-      .run();
-  }
 }
 
 const PUBLIC_SLUG = "pub-res";
@@ -105,21 +76,23 @@ function makeS3Fetch(body = "hello-world"): { fetch: typeof fetch; calls: Array<
   const impl = (async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const method = (init?.method as string) ?? "GET";
-    calls.push({ url, method, headers: new Headers(init?.headers) });
+    const headers = new Headers(init?.headers);
+    const etag = headers.get("if-match") ?? '"abc"';
+    calls.push({ url, method, headers });
     if (!url.startsWith("https://s3.example.com/")) return new Response("unhandled", { status: 404 });
     if (method === "HEAD") {
-      return new Response(null, { status: 200, headers: { "content-length": "11", "content-type": "application/zip", etag: '"abc"' } });
+      return new Response(null, { status: 200, headers: { "content-length": "11", "content-type": "application/zip", etag } });
     }
     if (method === "GET") {
       const range = new Headers(init?.headers).get("range");
-      if (range === "bytes=0-4") return new Response("hello", { status: 206, headers: { "content-range": "bytes 0-4/11", "content-length": "5" } });
+      if (range === "bytes=0-4") return new Response("hello", { status: 206, headers: { "content-range": "bytes 0-4/11", "content-length": "5", etag } });
       if (range === "bytes=99999-") return new Response("<?xml><Error><Code>InvalidRange</Code></Error>", { status: 416 });
       return new Response(body, {
         status: 200,
         headers: {
           "content-type": "application/zip",
           "content-length": String(body.length),
-          etag: '"abc"',
+          etag,
           "x-amz-request-id": "internal-id",
           "x-amz-id-2": "internal-id-2",
           server: "AmazonS3",
@@ -136,13 +109,16 @@ function makeRequest(slug: string, init?: RequestInit): Request {
 }
 
 beforeEach(async () => {
-  await env.DB.prepare(TABLES).run();
-  await env.DB.prepare(RESOURCES_TABLE).run();
-  await env.DB.prepare(PERMISSIONS_TABLE).run();
-  await env.DB.prepare("DELETE FROM s3_backends").run();
-  await env.DB.prepare("DELETE FROM resources").run();
-  await env.DB.prepare("DELETE FROM resource_permissions").run();
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS as D1Migration[]);
 });
+
+async function downloadAndCache(fetchImpl: typeof fetch): Promise<{ response: Response; body: string }> {
+  const work: Promise<unknown>[] = [];
+  const response = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetchImpl, (task) => work.push(task));
+  const body = await response.text();
+  await Promise.all(work);
+  return { response, body };
+}
 
 describe("handleDownload（基础行为，阶段 4 断言适配缓存）", () => {
   it("公开资源匿名 GET 返回 200 且无 S3 内部头泄露", async () => {
@@ -152,22 +128,19 @@ describe("handleDownload（基础行为，阶段 4 断言适配缓存）", () =>
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("application/zip");
     expect(res.headers.get("content-disposition")).toBe(`attachment; filename*=UTF-8''launcher.zip`);
-    // 公开资源默认 public 策略
-    expect(res.headers.get("cache-control")).toBe("public, max-age=300");
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
     expect(res.headers.get("x-amz-request-id")).toBeNull();
     expect(res.headers.get("x-amz-id-2")).toBeNull();
     expect(res.headers.get("server")).toBeNull();
     expect(await res.text()).toBe("hello-world");
   });
 
-  it("受限资源恒定 private, no-store（需求 14.2）", async () => {
-    // 受限资源需要身份：未配置认证时 fail closed 抛配置错误；此处直接验证头策略经由
-    // cache_policy=public 的受限资源在引擎内的映射——通过无权限路径无法到达响应头，
-    // 改由公开资源 no-store 策略验证映射逻辑，受限恒定禁缓存由引擎单点保证。
+  it("no-store 策略禁用 Worker 内部缓存", async () => {
     await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-nostore", cachePolicy: "no-store" });
-    const { fetch } = makeS3Fetch();
-    const res = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetch);
-    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    const { fetch, calls } = makeS3Fetch();
+    await downloadAndCache(fetch);
+    await downloadAndCache(fetch);
+    expect(calls).toHaveLength(2);
   });
 
   it("不存在/未发布统一 404（防枚举）", async () => {
@@ -184,11 +157,14 @@ describe("handleDownload（基础行为，阶段 4 断言适配缓存）", () =>
     expect(res.status).toBe(503);
   });
 
-  it("受限资源在无法确认身份（未配置认证）时 fail closed 抛出配置错误", async () => {
+  it("受限资源匿名访问时只引导登录", async () => {
     await seed({ resourceSlug: RESTRICTED_SLUG, published: true, permissions: ["beta-tester"], objectVersion: "v-auth" });
-    await expect(
-      handleDownload(encEnv, RESTRICTED_SLUG, makeRequest(RESTRICTED_SLUG), makeS3Fetch().fetch),
-    ).rejects.toBeInstanceOf((await import("../auth/config")).ConfigError);
+    const { fetch, calls } = makeS3Fetch();
+    const response = await handleDownload(encEnv, RESTRICTED_SLUG, makeRequest(RESTRICTED_SLUG), fetch);
+    expect(response.status).toBe(302);
+    expect(response.headers.get("Location")).toBe("/api/v1/auth/login?return_to=%2Fd%2Fpriv-res");
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(calls).toHaveLength(0);
   });
 
   it("HEAD 请求返回元数据头且无 body", async () => {
@@ -228,23 +204,23 @@ describe("handleDownload（阶段 5：内部缓存与 Range）", () => {
   it("第二次 GET 命中缓存，S3 调用数不变", async () => {
     await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-cache" });
     const { fetch, calls } = makeS3Fetch();
-    const r1 = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetch);
-    expect(r1.status).toBe(200);
-    expect(await r1.text()).toBe("hello-world");
+    const r1 = await downloadAndCache(fetch);
+    expect(r1.response.status).toBe(200);
+    expect(r1.body).toBe("hello-world");
     expect(calls.length).toBe(1);
 
     const r2 = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetch);
     expect(r2.status).toBe(200);
     expect(await r2.text()).toBe("hello-world");
     expect(calls.length).toBe(1); // 来自缓存
-    expect(r2.headers.get("cache-control")).toBe("public, max-age=300");
+    expect(r2.headers.get("cache-control")).toBe("private, no-store");
   });
 
   it("对象版本变化 → 缓存键不同 → 重新回源", async () => {
     await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-1" });
     const { fetch, calls } = makeS3Fetch("content-v1");
-    await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetch);
-    await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetch);
+    await downloadAndCache(fetch);
+    await downloadAndCache(fetch);
     expect(calls.length).toBe(1);
 
     // 对象内容更新（重新发布）→ ETag/版本变化
@@ -284,7 +260,7 @@ describe("handleDownload（阶段 5：内部缓存与 Range）", () => {
   it("完整请求缓存命中后，Range 请求由缓存转换为 206（S3 调用数不变）", async () => {
     await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-range-cache" });
     const { fetch, calls } = makeS3Fetch();
-    await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetch); // 回源并写缓存
+    await downloadAndCache(fetch);
     expect(calls.length).toBe(1);
 
     const res = await handleDownload(
@@ -307,12 +283,12 @@ describe("handleDownload（阶段 5：内部缓存与 Range）", () => {
       calls.push(url);
       return new Response("big", {
         status: 200,
-        headers: { "content-length": String(600 * 1024 * 1024) },
+        headers: { "content-length": String(600 * 1024 * 1024), ETag: '"v-big"' },
       });
     }) as typeof fetch;
-    await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), bigFetch);
-    const res2 = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), bigFetch);
-    expect(res2.status).toBe(200);
+    await downloadAndCache(bigFetch);
+    const res2 = await downloadAndCache(bigFetch);
+    expect(res2.response.status).toBe(200);
     expect(calls.length).toBe(2); // 两次都回源
   });
 
@@ -334,12 +310,12 @@ describe("handleDownload（阶段 5：内部缓存与 Range）", () => {
   it("公开资源条件请求 If-None-Match 命中缓存 → 304", async () => {
     await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-cond" });
     const { fetch } = makeS3Fetch();
-    await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetch); // 写缓存（etag "abc"）
+    await downloadAndCache(fetch);
 
     const res = await handleDownload(
       encEnv,
       PUBLIC_SLUG,
-      makeRequest(PUBLIC_SLUG, { headers: { "If-None-Match": '"abc"' } }),
+      makeRequest(PUBLIC_SLUG, { headers: { "If-None-Match": '"v-cond"' } }),
       fetch,
     );
     expect(res.status).toBe(304);
@@ -348,10 +324,46 @@ describe("handleDownload（阶段 5：内部缓存与 Range）", () => {
   it("下架后即使缓存存在也返回 404（流水线顺序保证）", async () => {
     await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-unpub" });
     const { fetch } = makeS3Fetch();
-    await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetch); // 写缓存
+    await downloadAndCache(fetch);
 
     await env.DB.prepare("UPDATE resources SET published = 0 WHERE id = ?").bind("res-1").run();
     const res = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetch);
     expect(res.status).toBe(404);
+  });
+});
+
+
+describe("流式下载与版本一致性", () => {
+  it("缓存未完成时也能收到数据，响应保持 Content-Length", async () => {
+    await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-stream" });
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({ start(controller) { source = controller; } });
+    const fetchImpl = (async () => new Response(stream, {
+      headers: { "Content-Length": "11", ETag: '"v-stream"' },
+    })) as typeof fetch;
+    const work: Promise<unknown>[] = [];
+    const response = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetchImpl, (task) => work.push(task));
+    expect(response.headers.get("Content-Length")).toBe("11");
+    const reader = response.body!.getReader();
+    const encoder = new TextEncoder();
+    source.enqueue(encoder.encode("hello"));
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe("hello");
+    source.enqueue(encoder.encode("-world"));
+    source.close();
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe("-world");
+    expect((await reader.read()).done).toBe(true);
+    await Promise.all(work);
+  });
+
+  it("断点请求的 If-Range 与已发布对象不同则返回完整文件", async () => {
+    await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-new" });
+    const { fetch, calls } = makeS3Fetch();
+    const response = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG, {
+      headers: { Range: "bytes=0-4", "If-Range": '"v-old"' },
+    }), fetch);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("hello-world");
+    expect(calls[0].headers.get("range")).toBeNull();
+    expect(calls[0].headers.get("if-match")).toBe('"v-new"');
   });
 });

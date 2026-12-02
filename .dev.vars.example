@@ -24,3 +24,6 @@ SESSION_SECRET=replace-with-random-32-byte-secret
 ENCRYPTION_KEY=replace-with-another-random-32-byte-secret
 
 # ---- 阶段 3+：真实 S3 后端联调时在管理后台配置，不走环境变量 ----
+
+# 可选，限制 S3 基础 Endpoint 主机名（逗号分隔）
+# S3_ALLOWED_HOSTS=s3.example.com

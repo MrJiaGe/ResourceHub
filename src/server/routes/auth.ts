@@ -5,8 +5,10 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { ConfigError, getAuthConfig, type AuthConfig } from "../auth/config";
 import { decryptJson, deriveKey, encryptJson } from "../auth/crypto";
 import { buildLogin, buildLogoutUrl, exchangeCode, getIdpContext, type IdpContext } from "../auth/oidc";
-import { createSession } from "../auth/session";
-import { requireSession, destroySessionIfExists, SESSION_COOKIE } from "../auth/middleware";
+import { createSession, destroySession } from "../auth/session";
+import { getTokenVerifier, TokenVerifyError } from "../auth/jwt";
+import { isTrustedBrowserOrigin } from "../auth/browser";
+import { requireSession, SESSION_COOKIE } from "../auth/middleware";
 import type { AppEnv } from "../types";
 
 export const AUTH_STATE_COOKIE = "rh_auth_state";
@@ -20,16 +22,13 @@ interface AuthState {
   exp: number;
 }
 
-/**
- * returnTo 白名单校验：仅允许本站相对路径，防开放重定向。
- * 拒绝 // 开头（协议相对）、反斜杠、包含协议的值。
- */
+/** 规范化后再次验证目标为本站路径。 */
 export function sanitizeReturnTo(value: string | undefined | null): string | null {
-  if (!value) return null;
-  if (!value.startsWith("/") || value.startsWith("//") || value.includes("\\") || value.includes("://")) {
-    return null;
-  }
-  return value;
+  if (!value?.startsWith("/") || value.startsWith("//") || /[\x00-\x1f\x7f\\]/.test(value)) return null;
+  const origin = "https://resourcehub.invalid";
+  const target = URL.parse(value, origin);
+  if (!target || target.origin !== origin || target.pathname.startsWith("//")) return null;
+  return target.pathname + target.search + target.hash;
 }
 
 function serviceErrorResponse(c: Context<AppEnv>, e: unknown): Response {
@@ -47,6 +46,11 @@ async function loadAuthContext(env: AppEnv["Bindings"]): Promise<{ cfg: AuthConf
 }
 
 export const authRoute = new Hono<AppEnv>();
+
+authRoute.use("*", async (c, next) => {
+  c.header("Cache-Control", "private, no-store");
+  await next();
+});
 
 // 发起登录：生成 state/nonce/PKCE 并写入加密 Cookie，重定向至 IDP
 authRoute.get("/login", async (c) => {
@@ -122,6 +126,17 @@ authRoute.get("/callback", async (c) => {
     return c.json({ error: { code: "invalid_request", message: "登录回调校验失败，请重新登录" } }, 400);
   }
 
+  try {
+    const identity = await getTokenVerifier(idp.jwksUri)(tokens.accessToken, cfg);
+    if (identity.kind !== "user" || identity.payload.sub !== tokens.subject || identity.payload.client_id !== cfg.clientId) {
+      throw new TokenVerifyError("令牌主体或客户端与登录会话不匹配");
+    }
+  } catch (error) {
+    if (!(error instanceof TokenVerifyError)) return serviceErrorResponse(c, error);
+    console.warn("callback access token rejected", error.code);
+    return c.json({ error: { code: "invalid_access_token", message: "身份服务未返回可用的用户 Access Token" } }, 401);
+  }
+
   const sessionKey = await deriveKey(c.env.SESSION_SECRET!, "session");
   const sessionId = await createSession(c.env.DB, sessionKey, {
     subPair: `${cfg.issuer}|${tokens.subject}`,
@@ -143,20 +158,26 @@ authRoute.get("/callback", async (c) => {
   return c.redirect(returnTo);
 });
 
-// 登出：销毁本地会话，若 IDP 提供 End Session Endpoint 则一并登出
+// 本地会话撤销优先。身份服务不可用时仍可退出本地会话。
 authRoute.post("/logout", async (c) => {
-  let cfg: AuthConfig;
-  let idp: IdpContext;
   try {
-    ({ cfg, idp } = await loadAuthContext(c.env));
-  } catch (e) {
-    return serviceErrorResponse(c, e);
+    if (!isTrustedBrowserOrigin(c.env.SITE_URL, c.req.raw)) {
+      return c.json({ error: { code: "forbidden", message: "请求来源校验失败" } }, 403);
+    }
+    const sessionId = getCookie(c, SESSION_COOKIE);
+    if (sessionId) await destroySession(c.env.DB, sessionId);
+  } catch (error) {
+    return serviceErrorResponse(c, error);
   }
-
-  await destroySessionIfExists(c.env, getCookie(c, SESSION_COOKIE));
-  deleteCookie(c, SESSION_COOKIE, { path: "/" });
-  const logoutUrl = buildLogoutUrl(idp, cfg.siteUrl);
-  return c.redirect(logoutUrl ? logoutUrl.toString() : "/");
+  deleteCookie(c, SESSION_COOKIE, { path: "/", secure: true, httpOnly: true, sameSite: "Lax" });
+  let redirectTo = "/";
+  try {
+    const { cfg, idp } = await loadAuthContext(c.env);
+    redirectTo = buildLogoutUrl(idp, cfg.siteUrl)?.toString() ?? redirectTo;
+  } catch {
+    // 本地会话已撤销。
+  }
+  return c.json({ redirectTo });
 });
 
 // 当前用户信息（会话认证）

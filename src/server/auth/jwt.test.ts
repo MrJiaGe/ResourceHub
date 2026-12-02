@@ -53,8 +53,8 @@ function base64Url(bytes: Uint8Array): string {
 }
 
 async function signRsa(payload: Record<string, unknown>, privateKey: CryptoKey, header?: Record<string, unknown>) {
-  return new SignJWT(payload)
-    .setProtectedHeader({ alg: "RS256", kid: "rsa-1", ...header })
+  return new SignJWT({ client_id: cfg.clientId, ...payload })
+    .setProtectedHeader({ typ: "at+jwt", alg: "RS256", kid: "rsa-1", ...header })
     .setIssuer(ISSUER)
     .setAudience(AUDIENCE)
     .setIssuedAt()
@@ -100,8 +100,8 @@ describe("createTokenVerifier", () => {
     } as JsonWebKey & { kid: string };
     const verify = createTokenVerifier("https://idp.example.com/jwks", makeFetchMock([jwk]));
 
-    const token = await new SignJWT({ sub: "user-1" })
-      .setProtectedHeader({ alg: "RS256", kid: "rsa-1" })
+    const token = await new SignJWT({ client_id: cfg.clientId, sub: "user-1" })
+      .setProtectedHeader({ typ: "at+jwt", alg: "RS256", kid: "rsa-1" })
       .setIssuer(ISSUER)
       .setAudience(AUDIENCE)
       .setIssuedAt(Math.floor(Date.now() / 1000) - 7200)
@@ -119,16 +119,16 @@ describe("createTokenVerifier", () => {
     } as JsonWebKey & { kid: string };
     const verify = createTokenVerifier("https://idp.example.com/jwks", makeFetchMock([jwk]));
 
-    const wrongIss = await new SignJWT({ sub: "u" })
-      .setProtectedHeader({ alg: "RS256", kid: "rsa-1" })
+    const wrongIss = await new SignJWT({ client_id: cfg.clientId, sub: "u" })
+      .setProtectedHeader({ typ: "at+jwt", alg: "RS256", kid: "rsa-1" })
       .setIssuer("https://evil.example.com")
       .setAudience(AUDIENCE)
       .setExpirationTime("1h")
       .sign(privateKey);
     await expect(verify(wrongIss, cfg)).rejects.toBeInstanceOf(TokenVerifyError);
 
-    const wrongAud = await new SignJWT({ sub: "u" })
-      .setProtectedHeader({ alg: "RS256", kid: "rsa-1" })
+    const wrongAud = await new SignJWT({ client_id: cfg.clientId, sub: "u" })
+      .setProtectedHeader({ typ: "at+jwt", alg: "RS256", kid: "rsa-1" })
       .setIssuer(ISSUER)
       .setAudience("https://other.example.com")
       .setExpirationTime("1h")
@@ -144,8 +144,8 @@ describe("createTokenVerifier", () => {
     } as JsonWebKey & { kid: string };
     const verify = createTokenVerifier("https://idp.example.com/jwks", makeFetchMock([jwk]));
 
-    const token = await new SignJWT({ roles: ["admin"] })
-      .setProtectedHeader({ alg: "RS256", kid: "rsa-1" })
+    const token = await new SignJWT({ client_id: cfg.clientId, roles: ["admin"] })
+      .setProtectedHeader({ typ: "at+jwt", alg: "RS256", kid: "rsa-1" })
       .setIssuer(ISSUER)
       .setAudience(AUDIENCE)
       .setExpirationTime("1h")
@@ -168,8 +168,8 @@ describe("createTokenVerifier", () => {
       false,
       ["sign"],
     );
-    const token = await new SignJWT({ sub: "user-1", roles: ["admin"] })
-      .setProtectedHeader({ alg: "HS256", kid: "rsa-1" })
+    const token = await new SignJWT({ client_id: cfg.clientId, sub: "user-1", roles: ["admin"] })
+      .setProtectedHeader({ typ: "at+jwt", alg: "HS256", kid: "rsa-1" })
       .setIssuer(ISSUER)
       .setAudience(AUDIENCE)
       .setExpirationTime("1h")
@@ -193,8 +193,8 @@ describe("createTokenVerifier", () => {
     } as JsonWebKey & { kid: string };
     const verify = createTokenVerifier("https://idp.example.com/jwks", makeFetchMock([jwk]));
 
-    const token = await new SignJWT({ sub: "user-1" })
-      .setProtectedHeader({ alg: "RS256", kid: "rsa-1" })
+    const token = await new SignJWT({ client_id: cfg.clientId, sub: "user-1" })
+      .setProtectedHeader({ typ: "at+jwt", alg: "RS256", kid: "rsa-1" })
       .setIssuer(ISSUER)
       .setAudience(AUDIENCE)
       .setExpirationTime("2h")
@@ -225,13 +225,29 @@ describe("createTokenVerifier", () => {
     } as JsonWebKey & { kid: string };
     const verify = createTokenVerifier("https://idp.example.com/jwks", makeFetchMock([jwk]));
 
-    const token = await new SignJWT({ sub: "user-3", roles: ["viewer"] })
-      .setProtectedHeader({ alg: "ES384", kid: "ec-1" })
+    const token = await new SignJWT({ client_id: cfg.clientId, sub: "user-3", roles: ["viewer"] })
+      .setProtectedHeader({ typ: "at+jwt", alg: "ES384", kid: "ec-1" })
       .setIssuer(ISSUER)
       .setAudience(AUDIENCE)
       .setExpirationTime("1h")
       .sign(privateKey);
     const identity = await verify(token, cfg);
     expect(identity.roles).toEqual(["viewer"]);
+  });
+});
+
+
+describe("Access Token 约束", () => {
+  it("要求 Access Token 类型和有效期，并区分机器主体", async () => {
+    const { privateKey, publicKey } = await generateRsaKey();
+    const jwk = { ...await crypto.subtle.exportKey("jwk", publicKey), kid: "rsa-1" };
+    const verify = createTokenVerifier("https://idp.example.com/jwks", makeFetchMock([jwk]));
+    const make = (typ: string) => new SignJWT({ client_id: "machine-app", roles: ["admin"] })
+      .setProtectedHeader({ typ, alg: "RS256", kid: "rsa-1" })
+      .setIssuer(ISSUER).setAudience(AUDIENCE).setSubject("machine-app");
+    await expect(verify(await make("JWT").setExpirationTime("5m").sign(privateKey), cfg)).rejects.toBeInstanceOf(TokenVerifyError);
+    await expect(verify(await make("at+jwt").sign(privateKey), cfg)).rejects.toBeInstanceOf(TokenVerifyError);
+    const identity = await verify(await make("application/at+jwt").setExpirationTime("5m").sign(privateKey), cfg);
+    expect(identity).toMatchObject({ kind: "client", roles: [] });
   });
 });

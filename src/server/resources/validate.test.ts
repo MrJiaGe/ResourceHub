@@ -25,15 +25,18 @@ describe("validateResourceInput", () => {
     displayName: "Launcher",
     backendId: "backend-1",
     objectKey: "apps/launcher.zip",
+    permissions: [],
   };
 
-  it("合法输入通过并归一化 permissions", () => {
-    const { permissions } = validateResourceInput({ ...valid, permissions: [" admin ", "editor"] });
-    expect(permissions).toEqual(["admin", "editor"]);
+  it("角色去重并保留原值", () => {
+    const { permissions } = validateResourceInput({ ...valid, permissions: ["role,operator", "editor", "editor"] });
+    expect(permissions).toEqual(["role,operator", "editor"]);
   });
 
-  it("permissions 缺省视为空数组（公开资源）", () => {
-    expect(validateResourceInput(valid).permissions).toEqual([]);
+  it("角色字段只接受显式数组，空数组明确建为公开", () => {
+    expect(() => validateResourceInput({ ...valid, permissions: undefined })).toThrow(ValidationError);
+    expect(() => validateResourceInput({ ...valid, permissions: null })).toThrow(ValidationError);
+    expect(validateResourceInput(valid).accessMode).toBe("public");
   });
 
   it("拒绝非法 slug / 空 displayName / 空 backendId", () => {

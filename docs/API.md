@@ -25,11 +25,11 @@
 
 公开资源详情数据（供 /f/{slug} 页面消费）：
 
-- 公开资源：200 `{ "resource": { slug, displayName, fileName, fileSize, contentType, description, versionLabel, sha256, updatedAt }, "access": "public" }`；**不含 backend/object_key**。
+- 公开资源：200 `{ "resource": { slug, displayName, fileName, fileSize, contentType, description, versionLabel, sha256, publishedAt, updatedAt }, "access": "public" }`；**不含 backend/object_key**。
 - 受限资源已登录且有角色：200，`access: "granted"`。
 - 受限资源未登录：404（元数据不可见，已确认 #8）。
 - 受限资源已登录无角色：403 明确拒绝。
-- 不存在/未发布：404（统一语义，防枚举）。
+- 不存在/未发布：404（统一语义）。已授权但存储不可用时返回 503。
 
 ### POST /api/v1/resources/{slug}/download
 
@@ -56,8 +56,8 @@
   - 公开资源：匿名流式下载；内部缓存命中直接返回。
   - 受限资源：浏览器未登录 → 302 引导登录（return_to 指回下载地址）；API 客户端无效令牌 → 401 JSON；无权限 → 403；已认证且有角色/管理员 → 下载。
   - 不存在/未发布 → 404（统一语义）；后端停用/存储异常 → 503。
-  - HTTP 缓存头：受限资源恒定 `private, no-store`；公开资源按 cache_policy（默认 `public, max-age=300`）。
-  - Range：支持 `Range` 头 → 206（缓存命中由 Cache API 转换，未命中透传上游）、416；断点续传与多线程下载由此支持（多线程按并发请求数计入额度）。
+  - HTTP 缓存头：所有永久链接统一发送 `private, no-store`。资源的 `cachePolicy` 只控制 Worker 内部缓存。
+  - Range：支持 `Range` 头 → 206（缓存命中由 Cache API 转换，未命中透传上游）、416；若 `If-Range` 与当前强 ETag 不匹配，则返回完整文件。多线程按并发请求数计入额度。
   - 条件请求：`If-None-Match`/`If-Modified-Since` → 304（缓存命中时由 Cache API 原生处理）。
 - `GET /f/{slug}`：资源详情页（SPA 路由，数据来自 `GET /api/v1/resources/{slug}`；页面美化属阶段 6）。
 
@@ -69,11 +69,11 @@
 
 ### GET /api/v1/auth/callback
 
-OIDC 回调：校验 state/nonce，换取令牌，建立会话，重定向回原页面。
+OIDC 回调使用 API Resource 换取令牌。Access Token 验签通过且用户主体与 ID Token 一致时，建立会话并回到原页面。
 
 ### POST /api/v1/auth/logout
 
-销毁会话并执行 IDP 登出（如 End Session Endpoint 可用）。
+需要与 `SITE_URL` 一致的 `Origin`。销毁 D1 会话并清除 Cookie，返回 `{ "redirectTo": "/" }` 或身份提供商的登出地址。
 
 ### GET /api/v1/auth/me
 
@@ -100,14 +100,16 @@ OIDC 回调：校验 state/nonce，换取令牌，建立会话，重定向回原
 
 `downloadUrl` 始终指向 ResourceHub 自身；受限资源下载时仍需携带 Authorization 头。
 
-## 管理接口（需管理员角色，独立服务端校验）
+## 管理接口（需管理员用户角色，独立服务端校验）
+
+Cookie 鉴权的写操作要求与 `SITE_URL` 一致的 `Origin`。有请求体的管理接口要求 `Content-Type: application/json`。
 
 ### S3 后端
 
 - `GET /api/v1/admin/backends`：列表（不返回 Secret）。
 - `POST /api/v1/admin/backends`：添加（凭据服务端加密后入库）。
-- `PUT /api/v1/admin/backends/{id}`：修改。
-- `POST /api/v1/admin/backends/{id}/test`：连接测试（HeadBucket/ListObjects 轻量探测）。
+- `PUT /api/v1/admin/backends/{id}`：修改。存在资源引用时，Endpoint、Bucket 和寻址方式固定。
+- `POST /api/v1/admin/backends/{id}/test`：连接测试（HeadBucket）。
 - `PATCH /api/v1/admin/backends/{id}/enabled`：启用/停用。
 - `DELETE /api/v1/admin/backends/{id}`：仅允许删除无资源引用的后端。
 
@@ -124,3 +126,9 @@ OIDC 回调：校验 state/nonce，换取令牌，建立会话，重定向回原
 - 临时下载 Ticket 签发接口（见 DECISIONS.md 待确认项）。
 - 下载统计接口。
 - latest 版本链接与自动更新清单 API。
+
+### 发布与编辑字段
+
+- 创建和全量编辑均须显式发送 `permissions` 字符串数组。`[]` 表示公开，非空数组表示受限。遗漏或传 null 返回 400。
+- `fileName` 是独立的对外文件名。创建时省略则使用 `<slug>.download`，编辑时省略则保留当前值。Slug 创建后固定，删除后仍保留归属。
+- 后端须启用，成功的 HeadObject 须返回有效文件大小和 ETag。编辑和上架会重新读取对象元数据。内容版本变更时旧 SHA-256 会清除。编辑可携带上次读取的 `revision`，资源已变化时返回 409。

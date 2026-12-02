@@ -1,6 +1,6 @@
 // 登录状态上下文：GET /api/v1/auth/me（失败/401 视为未登录）
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { ApiError, getJson, navigateToLogin, navigateToLogout } from "../api";
+import { ApiError, getJson, logout as logoutRequest, navigateToLogin } from "../api";
 
 export interface AuthUser {
   subject: string;
@@ -13,7 +13,8 @@ interface AuthContextValue {
   loading: boolean;
   refresh: () => Promise<void>;
   login: (returnTo: string) => void;
-  logout: () => void;
+  /** 服务端登出；失败时 reject ApiError（旧会话可能仍有效，由调用方提示） */
+  logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue>({
@@ -21,7 +22,7 @@ const AuthContext = createContext<AuthContextValue>({
   loading: true,
   refresh: async () => undefined,
   login: () => undefined,
-  logout: () => undefined,
+  logout: async () => undefined,
 });
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -48,7 +49,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const login = useCallback((returnTo: string) => navigateToLogin(returnTo), []);
-  const logout = useCallback(() => navigateToLogout(), []);
+  // 登出成功后由 api.logout 负责跳转；本地状态无需刷新（页面即将离开）
+  const logout = useCallback(() => logoutRequest(), []);
 
   return <AuthContext.Provider value={{ user, loading, refresh, login, logout }}>{children}</AuthContext.Provider>;
 }

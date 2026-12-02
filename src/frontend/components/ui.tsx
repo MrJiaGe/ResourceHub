@@ -56,11 +56,18 @@ export function Loading({ text = t.common.loading }: { text?: string }) {
   return <p className="hint center">{text}</p>;
 }
 
-export function ErrorState({ title, hint }: { title: string; hint?: string }) {
+/**
+ * 通用提示卡片。
+ * @param title 标题
+ * @param hint 说明文字（可选）
+ * @param children 额外内容（如登录入口等操作区，可选）
+ */
+export function ErrorState({ title, hint, children }: { title: string; hint?: string; children?: ReactNode }) {
   return (
     <GlassCard>
       <h1>{title}</h1>
       {hint ? <p className="subtitle">{hint}</p> : null}
+      {children}
     </GlassCard>
   );
 }

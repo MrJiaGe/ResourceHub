@@ -1,24 +1,21 @@
-// 资源访问权限判定（纯函数，无 IO）：唯一实现点，详情接口与下载引擎共用
-// 规则（已确认）：无权限行=公开；多角色任意匹配 OR；管理员自动放行；受限未登录=unauthenticated
-import type { AccessDecision, AccessKind } from "./types";
+// 详情、下载授权和文件传输共用同一套访问规则。
+import type { AccessDecision, ResourceSummary } from "./types";
 import type { AuthUser } from "../types";
 
-export function resolveAccess(permissions: string[], user?: AuthUser | null): AccessDecision {
-  // 公开资源：无需任何身份
-  if (permissions.length === 0) {
-    return { allowed: true, kind: "public" as AccessKind };
+export function resolveAccess(
+  resource: Pick<ResourceSummary, "accessMode" | "permissions">,
+  user?: AuthUser | null,
+): AccessDecision {
+  if (resource.accessMode === "public" && resource.permissions.length === 0) {
+    return { allowed: true, kind: "public" };
   }
-  // 受限资源：管理员自动放行（已确认 #9）
-  if (user?.isAdmin) {
-    return { allowed: true, kind: "granted" as AccessKind };
+  if (resource.accessMode !== "restricted" || resource.permissions.length === 0) {
+    return { allowed: false, kind: "forbidden" };
   }
-  // 已认证用户：任意角色匹配即放行（已确认 #11）
-  if (user) {
-    const matched = permissions.some((role) => user.roles.includes(role));
-    return matched
-      ? { allowed: true, kind: "granted" as AccessKind }
-      : { allowed: false, kind: "forbidden" as AccessKind };
+  if (!user) return { allowed: false, kind: "unauthenticated" };
+  if (user.kind !== "user") return { allowed: false, kind: "forbidden" };
+  if (user.isAdmin || resource.permissions.some((role) => user.roles.includes(role))) {
+    return { allowed: true, kind: "granted" };
   }
-  // 未登录：需要认证（下载引擎区分浏览器/ API 引导；详情接口按 404 语义处理，已确认 #8）
-  return { allowed: false, kind: "unauthenticated" as AccessKind };
+  return { allowed: false, kind: "forbidden" };
 }

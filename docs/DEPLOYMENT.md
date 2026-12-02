@@ -65,3 +65,10 @@ npm run typecheck
 - D1 Free 500 万 rows read / 10 万 rows written 每天，超额查询直接报错（Fail closed）。
 - 多线程下载按并发请求计额度；平台无法区分合法多线程与刷量（DECISIONS.md D9）。
 - 故障排查：`wrangler tail` 查看实时日志（observability 已开启）。
+
+## 现有实例升级到资源完整性迁移
+
+1. 在测试库演练迁移 `0004_resource_integrity.sql`，核对角色为空的资源是否确实公开，并检查资源指向的后端存在。生产升级前备份 D1。
+2. 在维护窗口内按部署流程应用 D1 迁移并发布匹配的 Worker。旧版 Worker 与迁移后的资源结构不兼容，回滚旧版代码时同时恢复迁移前数据库。
+3. 核对 `/api/*` 和 `/d/*` 都优先进入 Worker。通过浏览器详情页点击下载，再用 Bearer 走「取得地址 → 下载」流程，最后检查改权、同 Key 更新、HEAD 和 Range。
+4. 对旧版已在客户端产生的公开缓存，旧响应可能延续到原有过期时间。新版输出禁止下游缓存。

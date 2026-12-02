@@ -14,21 +14,21 @@
 | 威胁 | 对策 |
 |---|---|
 | OIDC 登录劫持 | Authorization Code + PKCE；state/nonce 经 AES-256-GCM 加密 Cookie 绑定（有效期 10 分钟）；严格校验 Discovery Issuer 与配置一致；回调 redirect_uri 白名单；returnTo 仅接受本站相对路径（防开放重定向） |
-| CSRF | Cookie 使用 SameSite；状态变更接口校验来源/令牌 |
+| CSRF | 会话 Cookie 使用 SameSite；Cookie 鉴权的管理写请求和退出校验精确 Origin，有 JSON 请求体的管理入口要求 application/json |
 | XSS | React 默认转义；不使用 dangerouslySetInnerHTML 渲染用户内容；严格 CSP（`default-src 'self'`，HTML 路径经 _headers 下发；`style-src 'unsafe-inline'` 为玻璃风主题的已知取舍）；全局安全响应头（nosniff / Referrer-Policy / X-Frame-Options: DENY） |
-| SSRF（S3 Endpoint 配置） | endpoint 强制 https（URL 解析校验）；端点由管理员配置而非用户输入；连接测试与后续请求一律 `redirect: "manual"`（3xx 直接判失败，不跟随）；真实环境的网络隔离能力以官方文档核实结果为准（TECH-VERIFICATION 第 6 项） |
+| SSRF（S3 Endpoint 配置） | 仅 HTTPS，拒绝 IP 字面量、局域网名称及 URL 用户信息。可通过 S3_ALLOWED_HOSTS 将基础 Endpoint 限于可信存储域名，每次回源校验并拒绝重定向。URL 校验无法限制 DNS 最终解析地址 |
 | SQL 注入 | D1 参数化查询，禁止字符串拼接 SQL |
 | JWT 签名算法混淆 | 仅接受 OIDC_ALLOWED_ALGORITHMS 白名单（默认 RS256/ES256），拒绝 none 与 HS 混淆 |
 | JWT Audience 混淆 | 严格校验 OIDC_AUDIENCE |
-| ID Token / Access Token 混用 | 仅接受 Access Token 访问资源 API；ID Token 不用于鉴权 |
-| M2M 与用户身份混用 | 区分令牌来源；M2M Token 不自动视为用户身份；按 Subject 与角色声明区分处理 |
+| ID Token / Access Token 混用 | API 强制 RFC 9068 Access Token 类型、独立 Audience、exp、sub、client_id；登录回调校验用户主体和客户端一致 |
+| M2M 与用户身份混用 | 依赖可信 IdP 的 RFC 9068 主体约定或签发的凭据类型声明。机器身份无用户角色和管理权限，内部授权只允许访问公开资源 |
 | 角色伪造 | 仅解析 OIDC_ROLES_CLAIM 指定的可信路径；缺失/格式错误默认拒绝 |
 | 管理 API 越权 | 每个管理接口独立校验 OIDC_ADMIN_ROLES |
 | IDOR | 资源操作按权限表校验，不信任对象引用顺序 |
 | 路径/对象 Key 解析 | 规范化 Object Key，拒绝 `..`、绝对路径与编码绕过 |
 | 缓存绕过鉴权 | 下载流水线固定顺序：鉴权 → 查缓存（engine.ts 步骤保证）；下架/停用后端在缓存查询之前拒绝 |
-| 缓存投毒/污染 | 缓存键 = 内部保留主机名（cache.resourcehub.internal，外部不可达）+ backendId + objectVersion + objectKey；键与用户身份解耦；仅缓存自上游 SigV4 获取的完整 200（干净副本，剥离 x-amz-*）；206/304/错误响应不写入 |
-| 权限修改/下架后继续放行 | 每次请求实时查 D1 的发布状态与权限（缓存查询在鉴权之后）；对象内容更新依赖 ETag 版本键控产生新缓存键 |
+| 缓存投毒/污染 | 按后端、后端修订、Object Key 和发布 ETag 隔离。未命中时校验已发布 ETag，仅缓存完整 200 干净副本，去除上游标识头 |
+| 权限修改/下架后继续放行 | 发布状态、授权模式、角色和对象来自 D1 同一记录。权限及元数据原子更新，受限无角色时拒绝。永久链接下游禁止缓存 |
 | S3 凭据泄露 | D1 内 AES-256-GCM 加密（purpose=s3-credentials）；主密钥存 Worker Secrets（ENCRYPTION_KEY，与 SESSION_SECRET 隔离）；API/日志/前端不返回 Secret（列表仅标记 hasSecret）；密文格式含版本前缀（v1）；密钥轮换机制待办 |
 | S3 地址/预签名 URL 泄露 | 全部下载经 Worker 流式转发；过滤响应头（含 x-amz-*）、Location、S3 XML 错误体；不使用 302 跳转 |
 | 开放重定向 | 登录回跳地址白名单校验（仅本站路径） |

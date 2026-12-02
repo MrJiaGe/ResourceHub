@@ -1,17 +1,22 @@
 // 资源相关类型定义
+export type AccessMode = "public" | "restricted";
+
 export interface ResourceInput {
   slug: string;
   displayName: string;
+  fileName?: string;
   description?: string;
   backendId: string;
   objectKey: string;
   versionLabel?: string;
   sha256?: string;
-  /** 受限资源要求的角色集合；空数组 = 公开资源（全量替换语义） */
-  permissions?: string[];
+  /** 必须显式提交角色数组，空数组表示公开。 */
+  permissions: string[];
   published?: boolean;
-  /** 公开资源的 HTTP 缓存策略：public（默认）/ no-store / private-no-store（存量兼容，按禁缓存处理） */
+  /** Worker 内部缓存策略。旧值 private-no-store 与 no-store 等效。 */
   cachePolicy?: string;
+  /** 后台编辑时传入读到的版本，以检测并发改动。 */
+  revision?: number;
 }
 
 export interface ResourceRecord {
@@ -28,17 +33,20 @@ export interface ResourceRecord {
   versionLabel: string | null;
   sha256: string | null;
   published: boolean;
+  publishedAt: string | null;
+  accessMode: AccessMode;
   cachePolicy: string;
+  revision: number;
   createdAt: string;
   updatedAt: string;
 }
 
-/** 管理端资源摘要：含权限角色，含 backend/object_key（仅管理员可见） */
+/** 管理端资源摘要，含对象定位和角色配置。 */
 export interface ResourceSummary extends ResourceRecord {
   permissions: string[];
 }
 
-/** 公开端详情 DTO：不含 backend/object_key（防 S3 信息泄露） */
+/** 对外详情，避免透传后端配置和存储对象标识。 */
 export interface PublicResourceInfo {
   slug: string;
   displayName: string;
@@ -48,19 +56,17 @@ export interface PublicResourceInfo {
   description: string;
   versionLabel: string | null;
   sha256: string | null;
+  publishedAt: string | null;
   updatedAt: string;
 }
 
 export type AccessKind = "public" | "granted" | "forbidden" | "unauthenticated";
 
 export interface AccessDecision {
-  /** 是否允许访问资源（下载或查看详情） */
   allowed: boolean;
-  /** 判定结果类别 */
   kind: AccessKind;
 }
 
-/** 程序化下载 API 响应（需求第 13 节） */
 export interface DownloadApiResponse {
   slug: string;
   name: string;

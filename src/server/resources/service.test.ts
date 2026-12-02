@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { env } from "cloudflare:test";
+import { env, applyD1Migrations } from "cloudflare:test";
 import { encryptSecret } from "../s3/crypto";
 import { ConflictError, NotFoundError } from "../s3/service";
 import {
@@ -9,33 +9,10 @@ import {
   publishResource,
   setResourcePublished,
   updateResource,
-  getResourcePermissions,
 } from "./service";
 import type { Env } from "../types";
 
 const encEnv = { ...env, ENCRYPTION_KEY: "test-encryption-key" } as Env;
-
-const TABLES = `
-CREATE TABLE IF NOT EXISTS s3_backends (
-  id TEXT PRIMARY KEY, name TEXT NOT NULL, endpoint TEXT NOT NULL, region TEXT NOT NULL,
-  bucket TEXT NOT NULL, access_key_id TEXT NOT NULL, secret_encrypted TEXT NOT NULL,
-  path_style INTEGER NOT NULL DEFAULT 1, enabled INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-);`;
-const RESOURCES_TABLE = `
-CREATE TABLE IF NOT EXISTS resources (
-  id TEXT PRIMARY KEY, slug TEXT NOT NULL, display_name TEXT NOT NULL, file_name TEXT NOT NULL,
-  file_size INTEGER NOT NULL DEFAULT 0, content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
-  description TEXT NOT NULL DEFAULT '', backend_id TEXT NOT NULL, object_key TEXT NOT NULL,
-  object_version TEXT NOT NULL DEFAULT '', version_label TEXT, sha256 TEXT,
-  published INTEGER NOT NULL DEFAULT 0, cache_policy TEXT NOT NULL DEFAULT 'default',
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_resources_slug ON resources (slug);`;
-const PERMISSIONS_TABLE = `
-CREATE TABLE IF NOT EXISTS resource_permissions (
-  id TEXT PRIMARY KEY, resource_id TEXT NOT NULL, role TEXT NOT NULL
-);`;
 
 const input = {
   slug: "launcher",
@@ -43,6 +20,7 @@ const input = {
   backendId: "backend-1",
   objectKey: "apps/launcher.zip",
   permissions: ["beta-tester"],
+  fileName: "launcher.zip",
 };
 
 // HeadObject mock：返回对象元数据
@@ -60,12 +38,8 @@ const headOk = (async () =>
 const headFail = (async () => new Response(null, { status: 404 })) as typeof fetch;
 
 async function seedBackend(): Promise<void> {
-  await env.DB.prepare(TABLES).run();
-  await env.DB.prepare(RESOURCES_TABLE).run();
-  await env.DB.prepare(PERMISSIONS_TABLE).run();
-  await env.DB.prepare("DELETE FROM s3_backends").run();
-  await env.DB.prepare("DELETE FROM resources").run();
-  await env.DB.prepare("DELETE FROM resource_permissions").run();
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  await env.DB.batch(["resources", "resource_slugs", "s3_backends"].map((table) => env.DB.prepare("DELETE FROM " + table)));
   const secretEncrypted = await encryptSecret(encEnv, "SECRET-VALUE");
   const now = new Date().toISOString();
   await env.DB
@@ -138,17 +112,17 @@ describe("updateResource", () => {
 describe("上下架与删除", () => {
   it("下架后 getBySlug 仍返回记录但 published=false", async () => {
     const created = await publishResource(env.DB, encEnv, input, headOk);
-    const off = await setResourcePublished(env.DB, created.id, false);
+    const off = await setResourcePublished(env.DB, encEnv, created.id, false);
     expect(off.published).toBe(false);
     const record = await getResourceBySlug(env.DB, "launcher");
     expect(record!.published).toBe(false);
   });
 
-  it("删除仅删记录与权限行（不动 S3，由调用方负责）", async () => {
+  it("删除记录后继续保留永久地址的归属", async () => {
     const created = await publishResource(env.DB, encEnv, input, headOk);
     await deleteResource(env.DB, created.id);
     expect(await getResourceBySlug(env.DB, "launcher")).toBeNull();
-    expect(await getResourcePermissions(env.DB, created.id)).toEqual([]);
+    await expect(publishResource(env.DB, encEnv, input, headOk)).rejects.toBeInstanceOf(ConflictError);
     await expect(deleteResource(env.DB, created.id)).rejects.toBeInstanceOf(NotFoundError);
   });
 });
@@ -161,5 +135,30 @@ describe("listResources", () => {
     expect(page.length).toBe(1);
     const all = await listResources(env.DB, 100, 0);
     expect(all.length).toBe(2);
+  });
+});
+
+
+describe("资源变更的一致性", () => {
+  it("同一 Key 更新元数据，使旧 SHA-256 失效，保留 Slug 与文件名", async () => {
+    const sha256 = "a".repeat(64);
+    const created = await publishResource(env.DB, encEnv, { ...input, sha256 }, headOk);
+    const headNew = (async () => new Response(null, { headers: { "Content-Length": "78", ETag: '"new"' } })) as typeof fetch;
+    const updated = await updateResource(env.DB, encEnv, created.id, { ...input, sha256, revision: created.revision }, headNew);
+    expect(updated).toMatchObject({ fileSize: 78, objectVersion: "new", sha256: null, slug: created.slug, fileName: created.fileName });
+    await expect(updateResource(env.DB, encEnv, created.id, { ...input, slug: "changed" }, headNew))
+      .rejects.toBeInstanceOf(ConflictError);
+    await expect(updateResource(env.DB, encEnv, created.id, { ...input, revision: created.revision }, headNew))
+      .rejects.toBeInstanceOf(ConflictError);
+  });
+
+  it("上架读取对象，记录首次发布时间，停用后端时不能上架", async () => {
+    const created = await publishResource(env.DB, encEnv, { ...input, published: false, fileName: undefined }, headOk);
+    expect(created).toMatchObject({ publishedAt: null, fileName: "launcher.download" });
+    const live = await setResourcePublished(env.DB, encEnv, created.id, true, headOk);
+    expect(live.publishedAt).toBeTruthy();
+    await setResourcePublished(env.DB, encEnv, created.id, false);
+    await env.DB.prepare("UPDATE s3_backends SET enabled = 0 WHERE id = ?").bind(input.backendId).run();
+    await expect(setResourcePublished(env.DB, encEnv, created.id, true, headOk)).rejects.toBeInstanceOf(ConflictError);
   });
 });

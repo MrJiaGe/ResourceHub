@@ -1,87 +1,51 @@
-// 公开资源路由：详情接口（会话身份尽力解析）与程序化下载 API（Bearer 必需）
 import { Hono } from "hono";
 import { ConfigError, getAuthConfig } from "../auth/config";
-import { authenticateRequest } from "../auth/middleware";
+import { authenticateRequest, requireBearer } from "../auth/middleware";
 import { getPublicResource } from "../resources/public";
-import { getResourceBySlug, getResourcePermissions } from "../resources/service";
+import { getResourceBySlug } from "../resources/service";
 import { resolveAccess } from "../resources/access";
-import type { AppEnv, AuthUser } from "../types";
+import { parseObjectETag } from "../s3/client";
+import { isBackendEnabled } from "../s3/service";
+import type { AppEnv } from "../types";
 
 export const publicResourceRoute = new Hono<AppEnv>();
 
-// 公开详情接口：公开资源无需身份；受限资源未登录按 404 语义（元数据不可见，已确认 #8）
+publicResourceRoute.use("*", async (c, next) => {
+  c.header("Cache-Control", "private, no-store");
+  await next();
+});
+
 publicResourceRoute.get("/:slug", async (c) => {
-  let result;
-  try {
-    result = await getPublicResource(c.env.DB, c.req.param("slug"), () => authenticateRequest(c.env, c.req.raw));
-  } catch (e) {
-    // 配置/服务异常：无法确认身份时不暴露受限资源（fail closed）
-    if (e instanceof ConfigError) {
-      return c.json({ error: { code: "config_error", message: e.message } }, 503);
-    }
-    console.error("resource detail auth error:", e);
-    return c.json({ error: { code: "service_unavailable", message: "服务暂时不可用" } }, 503);
-  }
+  const result = await getPublicResource(c.env.DB, c.req.param("slug"),
+    () => authenticateRequest(c.env, c.req.raw)).catch((error: unknown) => {
+    if (!(error instanceof ConfigError)) console.error("resource detail error:", error);
+    return { status: "unavailable" } as const;
+  });
   if (result.status === "not_found") {
     return c.json({ error: { code: "not_found", message: "资源不存在" } }, 404);
   }
   if (result.status === "forbidden") {
     return c.json({ error: { code: "forbidden", message: "无权访问该资源" } }, 403);
   }
+  if (result.status === "unavailable") {
+    return c.json({ error: { code: "service_unavailable", message: "资源暂时不可用" } }, 503);
+  }
   return c.json({ resource: result.info, access: result.access });
 });
 
-// 程序化下载 API（需求第 13 节）：Bearer 验签 + 权限 → 结构化 JSON
-publicResourceRoute.post("/:slug/download", async (c) => {
-  let cfg;
-  try {
-    cfg = getAuthConfig(c.env);
-  } catch (e) {
-    if (e instanceof ConfigError) {
-      return c.json({ error: { code: "config_error", message: e.message } }, 503);
-    }
-    console.error("download api error:", e);
-    return c.json({ error: { code: "service_unavailable", message: "服务暂时不可用" } }, 503);
-  }
-
-  const authz = c.req.header("Authorization");
-  if (!authz?.startsWith("Bearer ")) {
-    return c.json(
-      {
-        error: {
-          code: "unauthenticated",
-          message: "需要 Access Token：请求头 Authorization: Bearer <token>",
-        },
-      },
-      401,
-    );
-  }
-
-  let user: AuthUser | null;
-  try {
-    user = await authenticateRequest(c.env, c.req.raw);
-  } catch (e) {
-    if (e instanceof ConfigError) {
-      return c.json({ error: { code: "config_error", message: e.message } }, 503);
-    }
-    console.error("download api auth error:", e);
-    user = null;
-  }
-  if (!user) {
-    return c.json({ error: { code: "unauthenticated", message: "认证失败：令牌无效或已过期" } }, 401);
-  }
-
+/** 验证 Bearer 并返回 Worker 永久地址。访问地址时重新授权。 */
+publicResourceRoute.post("/:slug/download", requireBearer(), async (c) => {
   const record = await getResourceBySlug(c.env.DB, c.req.param("slug"));
-  if (!record || !record.published) {
+  if (!record?.published) {
     return c.json({ error: { code: "not_found", message: "资源不存在" } }, 404);
   }
-  const permissions = await getResourcePermissions(c.env.DB, record.id);
-  const access = resolveAccess(permissions, user);
+  const access = resolveAccess(record, c.get("user"));
   if (!access.allowed) {
-    const status = access.kind === "unauthenticated" ? 401 : 403;
-    return c.json({ error: { code: access.kind, message: "无权访问该资源" } }, status);
+    return c.json({ error: { code: "forbidden", message: "无权访问该资源" } }, 403);
   }
-
+  if (!parseObjectETag(record.objectVersion) || !(await isBackendEnabled(c.env.DB, record.backendId))) {
+    return c.json({ error: { code: "service_unavailable", message: "资源暂时不可用" } }, 503);
+  }
   return c.json({
     slug: record.slug,
     name: record.displayName,
@@ -89,7 +53,7 @@ publicResourceRoute.post("/:slug/download", async (c) => {
     fileSize: record.fileSize,
     ...(record.versionLabel ? { version: record.versionLabel } : {}),
     ...(record.sha256 ? { sha256: record.sha256 } : {}),
-    downloadUrl: `${cfg.siteUrl}/d/${record.slug}`,
-    authRequired: permissions.length > 0,
+    downloadUrl: `${getAuthConfig(c.env).siteUrl}/d/${record.slug}`,
+    authRequired: record.accessMode === "restricted",
   });
 });

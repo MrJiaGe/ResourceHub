@@ -7,7 +7,8 @@ export class ValidationError extends Error {
 }
 
 /** 解析 S3 Endpoint：必须为合法 https URL 且含主机名（fail closed） */
-export function parseEndpoint(endpoint: string): URL {
+export function parseEndpoint(endpoint: string, allowedHosts?: string): URL {
+  if (typeof endpoint !== "string") throw new ValidationError("endpoint 必须为字符串");
   let url: URL;
   try {
     url = new URL(endpoint);
@@ -17,8 +18,14 @@ export function parseEndpoint(endpoint: string): URL {
   if (url.protocol !== "https:") {
     throw new ValidationError("endpoint 必须使用 https");
   }
-  if (!url.hostname) {
-    throw new ValidationError("endpoint 缺少主机名");
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  const localName = /(^|\.)(localhost|local|internal|lan|onion)$/.test(host) || /(^|\.)home\.arpa$/.test(host);
+  if (!host.includes(".") || host.startsWith("[") || /^[\d.]+$/.test(host) || localName) {
+    throw new ValidationError("endpoint 必须使用公开 DNS 主机名");
+  }
+  if (url.username || url.password) throw new ValidationError("endpoint 不允许包含用户信息");
+  if (allowedHosts?.trim() && !allowedHosts.split(",").some((hostName) => hostName.trim().toLowerCase() === host)) {
+    throw new ValidationError("endpoint 不在允许的 S3 主机列表中");
   }
   return url;
 }
@@ -31,6 +38,10 @@ export function isValidBucketName(bucket: string): boolean {
   return /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket) && !bucket.includes("..");
 }
 
+export function isValidPathBucketName(bucket: string): boolean {
+  return /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,254}$/.test(bucket);
+}
+
 /**
  * 构建 Bucket 级访问 URL。
  * path-style:   https://host[:port]/bucket
@@ -38,10 +49,12 @@ export function isValidBucketName(bucket: string): boolean {
  */
 export function buildBucketUrl(endpoint: string, bucket: string, pathStyle: boolean): URL {
   const base = parseEndpoint(endpoint);
+  if (!isValidPathBucketName(bucket)) throw new ValidationError("bucket 名称不合法");
   if (pathStyle) {
     const url = new URL(base.toString());
     url.pathname = `/${bucket}`;
     url.search = "";
+    url.hash = "";
     return url;
   }
   if (!isValidBucketName(bucket)) {
@@ -54,7 +67,7 @@ export function buildBucketUrl(endpoint: string, bucket: string, pathStyle: bool
 
 /** 对象 Key 校验：拒绝 `..`、前导 `/`、反斜杠与空串；允许嵌套路径（fail closed） */
 export function validateObjectKey(key: string): void {
-  if (!key || key.trim().length === 0) {
+  if (typeof key !== "string" || !key.trim()) {
     throw new ValidationError("objectKey 不能为空");
   }
   if (key.includes("\\")) {
@@ -64,7 +77,7 @@ export function validateObjectKey(key: string): void {
     throw new ValidationError("objectKey 不允许以 / 开头");
   }
   const segments = key.split("/");
-  if (segments.some((s) => s === ".." || s.length === 0)) {
+  if (segments.some((s) => s === "." || s === ".." || s.length === 0)) {
     throw new ValidationError("objectKey 包含非法路径段");
   }
 }

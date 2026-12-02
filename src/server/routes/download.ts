@@ -8,10 +8,11 @@ export const downloadRoute = new Hono<AppEnv>();
 
 downloadRoute.on(["GET", "HEAD"], "/:slug", async (c) => {
   try {
-    return await handleDownload(c.env, c.req.param("slug"), c.req.raw);
+    return await handleDownload(c.env, c.req.param("slug"), c.req.raw, fetch,
+      (work) => c.executionCtx.waitUntil(work));
   } catch (e) {
     if (e instanceof ConfigError) {
-      return c.json({ error: { code: "config_error", message: e.message } }, 503);
+      return c.json({ error: { code: "config_error", message: e.message } }, 503, { "Cache-Control": "private, no-store" });
     }
     console.error("download route error:", e);
     return c.json({ error: { code: "service_unavailable", message: "服务暂时不可用" } }, 503);
