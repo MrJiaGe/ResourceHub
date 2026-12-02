@@ -94,7 +94,7 @@ export async function handleDownload(
   }
   const hasCondition = Object.keys(conditional).length > 0;
   const key = record.cachePolicy === "public"
-    ? buildCacheKey(backend.id, record.objectKey, objectVersion, backend.updatedAt) : null;
+    ? buildCacheKey(backend.id, record.objectKey, objectVersion, String(backend.revision)) : null;
   if (key) {
     // Range 与普通条件同时出现时走同一次回源，确保条件先于部分响应处理。
     const cached = range

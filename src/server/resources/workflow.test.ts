@@ -1,0 +1,112 @@
+import { applyD1Migrations, createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { expect, it, vi } from "vitest";
+import app from "../index";
+import type { Env } from "../types";
+
+it("管理员发布受限资源后，有角色的用户可以取得永久链接并完成下载", async () => {
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  const site = "https://files.example.com";
+  const issuer = "https://identity.example.com/oidc";
+  const audience = "https://api.example.com/downloads";
+  const endpoint = "https://storage.example.com";
+  const content = "release-file";
+  const etag = '"build-1"';
+  const cfg: Env = {
+    ...env,
+    SITE_URL: site,
+    OIDC_ISSUER: issuer,
+    OIDC_AUDIENCE: audience,
+    OIDC_CLIENT_ID: "web-client",
+    OIDC_CLIENT_SECRET: "test-client-secret",
+    OIDC_ADMIN_ROLES: "admin",
+    SESSION_SECRET: "test-session-secret",
+    ENCRYPTION_KEY: "test-storage-key",
+  };
+
+  const keys = await generateKeyPair("RS256", { extractable: true });
+  const jwk = { ...await exportJWK(keys.publicKey), kid: "workflow-key" };
+  const sign = (sub: string, roles: string[], clientId = "web-client") =>
+    new SignJWT({ roles, client_id: clientId }).setProtectedHeader({ alg: "RS256", typ: "at+jwt", kid: jwk.kid })
+      .setIssuer(issuer).setAudience(audience).setSubject(sub).setIssuedAt().setExpirationTime("5m").sign(keys.privateKey);
+  const [admin, reader, viewer, machine] = await Promise.all([
+    sign("admin-user", ["admin"]), sign("reader-user", ["reader"]), sign("viewer-user", ["viewer"]),
+    sign("service-client", ["admin", "reader"], "service-client"),
+  ]);
+  let keyRequests = 0;
+  const outbound = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input.toString());
+    if (url.href === `${issuer}/.well-known/openid-configuration`) {
+      return Response.json({
+        issuer, authorization_endpoint: `${issuer}/auth`, token_endpoint: `${issuer}/token`, jwks_uri: `${issuer}/jwks`,
+        response_types_supported: ["code"], token_endpoint_auth_methods_supported: ["client_secret_post"],
+      });
+    }
+    if (url.href === `${issuer}/jwks`) {
+      keyRequests++;
+      return Response.json({ keys: [jwk] });
+    }
+    if (url.href === `${endpoint}/private-bucket/private-object.zip`) {
+      const headers = new Headers({
+        ETag: etag, "Content-Length": String(content.length), "Content-Type": "application/zip", "X-Amz-Request-Id": "private-id",
+      });
+      expect(init?.redirect).toBe("manual");
+      expect(new Headers(init?.headers).get("Authorization")).toMatch(/^AWS4-HMAC-SHA256/);
+      if (init?.method === "HEAD") return new Response(null, { headers });
+      expect(new Headers(init?.headers).get("If-Match")).toBe(etag);
+      return new Response(content, { headers });
+    }
+    throw new Error("联合测试不允许其他网络请求");
+  });
+
+  const ctx = createExecutionContext();
+  const call = (path: string, token?: string, body?: Record<string, unknown>, method = "POST") => {
+    const headers = new Headers();
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    if (body) headers.set("Content-Type", "application/json");
+    return app.fetch(new Request(new URL(path, site), { method, headers, body: body ? JSON.stringify(body) : null }), cfg, ctx);
+  };
+  try {
+    const creation = await call("/api/v1/admin/backends", admin, {
+      name: "workflow-backend", endpoint, region: "us-east-1", bucket: "private-bucket",
+      accessKeyId: "test-access-key", secretAccessKey: "test-secret-key", pathStyle: true,
+    });
+    expect(creation.status).toBe(201);
+    const { backend } = await creation.json() as { backend: { id: string } };
+    const resourceInput = {
+      slug: "workflow-release", displayName: "Workflow release", fileName: "public-release.zip",
+      backendId: backend.id, objectKey: "private-object.zip", permissions: ["reader"],
+    };
+    const publication = await call("/api/v1/admin/resources", admin, resourceInput);
+    expect(publication.status).toBe(201);
+    const { resource } = await publication.json() as { resource: { id: string } };
+    const infoPath = "/api/v1/resources/workflow-release";
+    expect((await call(infoPath, undefined, undefined, "GET")).status).toBe(404);
+    expect((await call(`${infoPath}/download`, viewer)).status).toBe(403);
+    expect((await call(`${infoPath}/download`, machine)).status).toBe(403);
+    expect((await call("/api/v1/admin/resources", machine, undefined, "GET")).status).toBe(403);
+
+    const descriptor = await call(`${infoPath}/download`, reader);
+    expect(descriptor.status).toBe(200);
+    const data = await descriptor.json() as { downloadUrl: string; authRequired: boolean };
+    expect(data).toMatchObject({ downloadUrl: `${site}/d/workflow-release`, authRequired: true, fileName: "public-release.zip" });
+    expect(JSON.stringify(data)).not.toContain("private-object.zip");
+    const download = await call(data.downloadUrl, reader, undefined, "GET");
+    expect(download.status).toBe(200);
+    expect(download.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(download.headers.get("Content-Length")).toBe(String(content.length));
+    expect(download.headers.get("X-Amz-Request-Id")).toBeNull();
+    expect(new TextDecoder().decode(await download.arrayBuffer())).toBe(content);
+    await waitOnExecutionContext(ctx);
+
+    const { permissions, ...metadataOnly } = resourceInput;
+    const update = await call(`/api/v1/admin/resources/${resource.id}`, admin, metadataOnly, "PUT");
+    expect(update.status).toBe(400);
+    const revoke = await call(`/api/v1/admin/resources/${resource.id}`, admin, { ...resourceInput, permissions: ["replacement-role"] }, "PUT");
+    expect(revoke.status).toBe(200);
+    expect((await call(data.downloadUrl, reader, undefined, "GET")).status).toBe(403);
+    expect(keyRequests).toBe(1);
+  } finally {
+    outbound.mockRestore();
+  }
+});

@@ -71,10 +71,9 @@ function resolveRedirect(value: string | undefined): string {
 
 /**
  * 登出：POST /api/v1/auth/logout 销毁服务端会话，成功后导航到后端给出的地址。
- * 请求体为空 JSON 对象，确保携带 application/json 以通过服务端的媒体类型校验。
  * 失败时抛出 ApiError，由调用方展示可见错误（旧会话可能仍然有效）。
  */
 export async function logout(): Promise<void> {
-  const json = await postJson<{ redirectTo?: string }>("/api/v1/auth/logout", {});
+  const json = await postJson<{ redirectTo: string }>("/api/v1/auth/logout");
   window.location.assign(resolveRedirect(json?.redirectTo));
 }

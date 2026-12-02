@@ -28,6 +28,7 @@ interface BackendRow {
   bucket: string;
   access_key_id: string;
   secret_encrypted: string;
+  revision: number;
   path_style: number;
   enabled: number;
   created_at: string;
@@ -43,6 +44,7 @@ function rowToRecord(row: BackendRow): BackendRecord {
     bucket: row.bucket,
     accessKeyId: row.access_key_id,
     secretEncrypted: row.secret_encrypted,
+    revision: row.revision,
     pathStyle: row.path_style === 1,
     enabled: row.enabled === 1,
     createdAt: row.created_at,
@@ -157,7 +159,7 @@ export async function updateBackend(db: D1Database, env: Env, id: string, input:
     const result = await db
       .prepare(
         `UPDATE s3_backends SET name = ?, endpoint = ?, region = ?, bucket = ?, access_key_id = ?,
-          secret_encrypted = ?, path_style = ?, enabled = ?, updated_at = ? WHERE id = ? AND updated_at = ?
+          secret_encrypted = ?, path_style = ?, enabled = ?, updated_at = ?, revision = revision + 1 WHERE id = ? AND revision = ?
           AND (? = 1 OR NOT EXISTS (SELECT 1 FROM resources WHERE backend_id = ?))`,
       )
       .bind(
@@ -171,7 +173,7 @@ export async function updateBackend(db: D1Database, env: Env, id: string, input:
         (input.enabled ?? existing.enabled) ? 1 : 0,
         new Date().toISOString(),
         id,
-        existing.updatedAt,
+        existing.revision,
         sameLocation ? 1 : 0,
         id,
       )
@@ -191,7 +193,7 @@ export async function updateBackend(db: D1Database, env: Env, id: string, input:
 export async function setBackendEnabled(db: D1Database, id: string, enabled: boolean): Promise<BackendSummary> {
   const record = await getBackendRecord(db, id);
   await db
-    .prepare("UPDATE s3_backends SET enabled = ?, updated_at = ? WHERE id = ?")
+    .prepare("UPDATE s3_backends SET enabled = ?, updated_at = ?, revision = revision + 1 WHERE id = ?")
     .bind(enabled ? 1 : 0, new Date().toISOString(), id)
     .run();
   return getBackendSummary(db, record.id);

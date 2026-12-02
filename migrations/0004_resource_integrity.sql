@@ -1,5 +1,7 @@
 -- 资源元数据和权限同一行提交，受限记录缺少角色时保持拒绝。
 -- 若有指向不存在后端的历史资源，外键拒绝迁移，部署者应先核对这些记录。
+ALTER TABLE s3_backends ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+
 CREATE TABLE resources_next (
   id TEXT PRIMARY KEY,
   slug TEXT NOT NULL,

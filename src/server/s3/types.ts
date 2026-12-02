@@ -19,6 +19,7 @@ export interface BackendRecord {
   bucket: string;
   accessKeyId: string;
   secretEncrypted: string;
+  revision: number;
   pathStyle: boolean;
   enabled: boolean;
   createdAt: string;

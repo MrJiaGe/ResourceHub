@@ -65,7 +65,7 @@ async function readObject(db: D1Database, env: Env, backendId: string, objectKey
   if (!meta.ok) throw new ConflictError("无法访问指定的 S3 对象");
   if (meta.size === undefined || !meta.etag) throw new ConflictError("S3 对象未返回有效的文件大小或 ETag");
   return {
-    backendUpdatedAt: backend.updatedAt,
+    backendRevision: backend.revision,
     fileSize: meta.size,
     contentType: meta.contentType ?? "application/octet-stream",
     objectVersion: meta.etag,
@@ -101,11 +101,11 @@ export async function publishResource(
         object_key, object_version, version_label, sha256, published, published_at,
         access_mode, permissions_json, cache_policy, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?,
-        (SELECT id FROM s3_backends WHERE id = ? AND enabled = 1 AND updated_at = ?),
+        (SELECT id FROM s3_backends WHERE id = ? AND enabled = 1 AND revision = ?),
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .bind(
           id, input.slug, input.displayName.trim(), input.fileName?.trim() ?? `${input.slug}.download`,
-          object.fileSize, object.contentType, input.description ?? "", input.backendId, object.backendUpdatedAt,
+          object.fileSize, object.contentType, input.description ?? "", input.backendId, object.backendRevision,
           input.objectKey, object.objectVersion, input.versionLabel ?? null, input.sha256?.toLowerCase() ?? null,
           published ? 1 : 0, published ? now : null, accessMode, JSON.stringify(permissions),
           cachePolicy ?? "public", now, now,
@@ -143,12 +143,12 @@ export async function updateResource(
     object_key = ?, object_version = ?, version_label = ?, sha256 = ?, access_mode = ?, permissions_json = ?,
     cache_policy = ?, updated_at = ?, revision = revision + 1
     WHERE id = ? AND revision = ?
-    AND EXISTS (SELECT 1 FROM s3_backends WHERE id = ? AND enabled = 1 AND updated_at = ?)`)
+    AND EXISTS (SELECT 1 FROM s3_backends WHERE id = ? AND enabled = 1 AND revision = ?)`)
     .bind(
       input.displayName.trim(), input.fileName?.trim() ?? existing.fileName, object.fileSize, object.contentType,
       input.description ?? "", input.backendId, input.objectKey, object.objectVersion, input.versionLabel ?? null,
       sha256, accessMode, JSON.stringify(permissions), cachePolicy ?? existing.cachePolicy, new Date().toISOString(),
-      id, existing.revision, input.backendId, object.backendUpdatedAt,
+      id, existing.revision, input.backendId, object.backendRevision,
     ).run();
   if (result.meta.changes !== 1) throw new ConflictError("资源或存储后端已变更，请重新加载");
   return getResourceSummary(db, id);
@@ -178,9 +178,9 @@ export async function setResourcePublished(
     published = 1, published_at = COALESCE(published_at, ?), file_size = ?, content_type = ?,
     object_version = ?, sha256 = ?, updated_at = ?, revision = revision + 1
     WHERE id = ? AND revision = ?
-    AND EXISTS (SELECT 1 FROM s3_backends WHERE id = ? AND enabled = 1 AND updated_at = ?)`)
+    AND EXISTS (SELECT 1 FROM s3_backends WHERE id = ? AND enabled = 1 AND revision = ?)`)
     .bind(now, object.fileSize, object.contentType, object.objectVersion, sha256, now,
-      id, existing.revision, existing.backendId, object.backendUpdatedAt).run();
+      id, existing.revision, existing.backendId, object.backendRevision).run();
   if (result.meta.changes !== 1) throw new ConflictError("资源或存储后端已变更，请重新加载");
   return getResourceSummary(db, id);
 }

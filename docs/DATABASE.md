@@ -23,6 +23,7 @@
 | access_key_id | TEXT | Access Key ID（明文，非机密部分） |
 | secret_encrypted | TEXT | Secret Access Key 密文（AES-256-GCM，格式 `v1.<iv>.<ciphertext>`，purpose=s3-credentials） |
 | path_style | INTEGER | 1=path-style，0=virtual-hosted-style |
+| revision | INTEGER | 后端配置修订号 |
 | enabled | INTEGER | 启用状态 |
 | created_at / updated_at | TEXT | 时间戳 |
 

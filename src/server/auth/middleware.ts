@@ -38,8 +38,8 @@ function authenticatedIdentity(identity: VerifiedIdentity, cfg: AuthConfig): Aut
   };
 }
 
-function assertSessionIdentity(identity: VerifiedIdentity, subPair: string): void {
-  if (identity.kind !== "user" || identity.subPair !== subPair) {
+function assertSessionIdentity(identity: VerifiedIdentity, subPair: string, clientId: string): void {
+  if (identity.kind !== "user" || identity.subPair !== subPair || identity.payload.client_id !== clientId) {
     throw new TokenVerifyError("令牌主体与会话不匹配");
   }
 }
@@ -56,13 +56,13 @@ async function sessionAuthUser(env: Env, ctx: AuthContext, sessionId: string): P
     if (!(error instanceof TokenVerifyError) || error.code !== "JWT_EXPIRED" || !record.tokens.refreshToken) throw error;
     const refreshed = await refreshTokens(ctx.idp, record.tokens.refreshToken);
     identity = await ctx.verify(refreshed.accessToken);
-    assertSessionIdentity(identity, record.subPair);
+    assertSessionIdentity(identity, record.subPair, ctx.cfg.clientId);
     await updateSessionTokens(env.DB, key, record.id, {
       accessToken: refreshed.accessToken,
       refreshToken: refreshed.refreshToken ?? record.tokens.refreshToken,
     });
   }
-  assertSessionIdentity(identity, record.subPair);
+  assertSessionIdentity(identity, record.subPair, ctx.cfg.clientId);
   return authenticatedIdentity(identity, ctx.cfg);
 }
 

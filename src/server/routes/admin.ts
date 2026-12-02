@@ -202,7 +202,7 @@ adminRoute.post("/resources", async (c) => {
   }
 });
 
-// 修改（backend/objectKey 变更时重新 HeadObject；permissions 全量替换）
+// 编辑时重新采集对象元数据，权限与元数据一起提交。
 adminRoute.put("/resources/:id", async (c) => {
   const body = await parseJsonBody(c);
   if (!body) return errorResponse(c, new ValidationError("请求体不是合法 JSON 对象"));

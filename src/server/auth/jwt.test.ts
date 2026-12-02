@@ -240,7 +240,7 @@ describe("createTokenVerifier", () => {
 describe("Access Token 约束", () => {
   it("要求 Access Token 类型和有效期，并区分机器主体", async () => {
     const { privateKey, publicKey } = await generateRsaKey();
-    const jwk = { ...await crypto.subtle.exportKey("jwk", publicKey), kid: "rsa-1" };
+    const jwk = { ...(await crypto.subtle.exportKey("jwk", publicKey) as JsonWebKey), kid: "rsa-1" };
     const verify = createTokenVerifier("https://idp.example.com/jwks", makeFetchMock([jwk]));
     const make = (typ: string) => new SignJWT({ client_id: "machine-app", roles: ["admin"] })
       .setProtectedHeader({ typ, alg: "RS256", kid: "rsa-1" })
