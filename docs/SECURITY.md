@@ -13,7 +13,7 @@
 
 | 威胁 | 对策 |
 |---|---|
-| OIDC 登录劫持 | Authorization Code + PKCE；state/nonce 绑定会话；严格校验 Discovery Issuer 与配置一致；回调 redirect_uri 白名单 |
+| OIDC 登录劫持 | Authorization Code + PKCE；state/nonce 经 AES-256-GCM 加密 Cookie 绑定（有效期 10 分钟）；严格校验 Discovery Issuer 与配置一致；回调 redirect_uri 白名单；returnTo 仅接受本站相对路径（防开放重定向） |
 | CSRF | Cookie 使用 SameSite；状态变更接口校验来源/令牌 |
 | XSS | React 默认转义；不使用 dangerouslySetInnerHTML 渲染用户内容；严格 CSP（部署阶段细化） |
 | SSRF（S3 Endpoint 配置） | 限制协议为 https；端点由管理员配置而非用户输入；限制重定向跟随行为；如实评估 Workers 网络能力边界 |
@@ -40,7 +40,9 @@
 
 ## 已知限制（如实声明）
 
-1. 离线 JWT 验证：用户角色被撤销后，已签发且未过期的 JWT 在有效期内仍可能被接受。通过合理的令牌有效期与 IDP 侧会话策略控制风险。
+1. 离线 JWT 验证：用户角色被撤销后，已签发且未过期的 JWT 在有效期内仍可能被接受。浏览器会话场景下角色从会话内的 Access Token 实时解析并随刷新更新，风险窗口受 IDP 令牌有效期约束。
 2. 已开始的下载无法即时中断；权限修改与下架对后续请求生效。
 3. 简单 URL 字符串检查不能完整防御 SSRF；Workers 环境下的网络隔离能力以官方文档核实结果为准。
 4. 免费额度耗尽时由 Cloudflare 平台拒绝请求；Worker 仍可执行时返回 503。
+5. 登录 CSRF 残余风险：攻击者可诱导受害者用攻击者的 IDP 账号完成登录（login CSRF）。缓解依赖 state/nonce 随机性与加密状态 Cookie；如需进一步防护，可在登录成功页展示账号确认信息。
+6. 登录状态加密 Cookie 的安全性依赖 SESSION_SECRET 的强度与保密；密钥泄露等同于会话劫持风险，需通过 Worker Secrets 管理。

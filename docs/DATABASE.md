@@ -61,17 +61,20 @@
 - 无对应行 = 公开资源；有行 = 受限资源，需匹配任意一行角色（默认任意匹配策略，见 DECISIONS.md）。
 - 索引：`INDEX(resource_id)`；`UNIQUE(resource_id, role)`。
 
-### sessions — 浏览器登录会话（待架构定稿确认）
+### sessions — 浏览器登录会话
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| id | TEXT PK | 会话 ID（随机，HttpOnly Cookie 携带） |
+| id | TEXT PK | 会话 ID（32 字节随机，HttpOnly Cookie 携带） |
 | idp_sub_pair | TEXT | issuer + subject（用户唯一身份） |
-| refresh_token_encrypted | BLOB NULL | 加密存储的 Refresh Token（避免暴露给浏览器） |
-| expires_at | TEXT | 过期时间 |
+| tokens_encrypted | TEXT | AES-256-GCM 密文（access_token + refresh_token），格式 `v1.<iv>.<ciphertext>`，purpose=session-tokens |
+| expires_at | TEXT | 过期时间（ISO 8601，读取时过期即删） |
 | created_at | TEXT | 创建时间 |
 
-索引：`INDEX(expires_at)`（定期清理）；`INDEX(idp_sub_pair)`。
+索引：`INDEX(expires_at)`（过期清理与读取过滤）；`INDEX(idp_sub_pair)`。
+
+- 登录流程的临时状态（state/nonce/PKCE verifier/returnTo）不建表，使用 AES-256-GCM 加密 Cookie（purpose=auth-state，有效期 10 分钟）。
+- Access Token 过期时经 Refresh Token 刷新一次并旋转更新存储；Refresh Token 不暴露给浏览器。
 
 ### audit_logs — 管理操作记录（最小集）
 

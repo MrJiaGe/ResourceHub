@@ -14,7 +14,7 @@
 | OIDC_ISSUER | 可信 Issuer | 必填 |
 | OIDC_CLIENT_ID | OIDC 客户端 ID | 必填 |
 | OIDC_AUDIENCE | 资源 API Audience；使用 Logto 时为 API Resource 标识（不注册 Resource 会签发不透明令牌，平台拒绝，Fail closed） | 必填 |
-| OIDC_RESOURCE | 授权请求携带的 resource indicator（Logto 场景通常与 OIDC_AUDIENCE 相同） | 必填（使用 Logto 时） |
+| OIDC_RESOURCE | 授权请求携带的 resource indicator（Logto 场景通常与 OIDC_AUDIENCE 相同） | 可省略（默认取 OIDC_AUDIENCE） |
 | OIDC_SCOPES | 申请的 Scope | `openid profile` |
 | OIDC_ROLES_CLAIM | 角色 Claim 路径；Logto 需经 getCustomJwtClaims 将角色注入 Access Token（默认 roles 仅在 ID Token，见 DECISIONS.md D6） | `roles` |
 | OIDC_ADMIN_ROLES | 管理员角色列表（逗号分隔） | 必填 |
@@ -24,16 +24,20 @@
 
 变量名以本表为准，实现时如有增减需更新本文件。
 
+启动/请求时校验：认证相关必需变量缺失时，认证接口返回 503 `config_error` 并明确指出缺失字段（fail closed）；OIDC_ISSUER 必须为 https；OIDC_ALLOWED_ALGORITHMS 禁止包含 none/HS*。
+
 ## 2. Worker Secrets（`wrangler secret put`）
 
 | Secret | 说明 |
 |---|---|
-| OIDC_CLIENT_SECRET | 仅当采用机密客户端架构时需要 |
-| SESSION_SECRET | 会话/Cookie 签名密钥（如架构需要） |
-| ENCRYPTION_KEY | S3 凭据加密主密钥（AES-256-GCM，独立生成） |
+| OIDC_CLIENT_SECRET | 机密客户端（Logto Traditional Web 应用）所需，阶段 2 起必填 |
+| SESSION_SECRET | 会话与登录状态加密密钥（AES-256-GCM，HKDF 按用途派生），阶段 2 起必填 |
+| ENCRYPTION_KEY | S3 凭据加密主密钥（AES-256-GCM，独立生成；阶段 3 引入，与 SESSION_SECRET 隔离） |
 | DOWNLOAD_SIGNING_KEY | 临时下载 Ticket 签名密钥（未实施，预留） |
 
 不同用途密钥隔离，不共用。禁止在源码、示例文件中提供默认密钥。
+
+Worker 类型定义：修改 wrangler.jsonc 绑定后需运行 `npm run types`（wrangler types）重新生成 worker-configuration.d.ts 并提交。
 
 ## 3. D1 动态配置（管理后台维护，无需重新部署）
 

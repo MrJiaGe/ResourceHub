@@ -4,29 +4,34 @@
 
 ## 当前阶段
 
-阶段 0（启动）与阶段 1（骨架）已完成，启动报告已提交，**等待用户批准后进入阶段 2（OIDC 认证）**。
+阶段 0、1 已完成并获批准；**阶段 2（OIDC 认证与角色权限）代码完成，模拟测试全部通过，等待真实 Logto 联调**。
 
 ## 已完成
 
-### 阶段 0
+### 阶段 2（2026-12-02）
 
-- Git 仓库初始化（main + dev 分支，远程 origin 已关联，未推送）。
-- 文档体系：README、AGENTS、LICENSE（Apache-2.0，署名留空）、REQUIREMENTS、SECURITY、DATABASE、API、CONFIGURATION、ROADMAP、ARCHITECTURE、DECISIONS、DEPLOYMENT、TECH-VERIFICATION、STATUS。
-- 技术核实 14 项完成，全部标注确认状态（见 TECH-VERIFICATION.md）。
-- 需求文档第 21 节 13 项未确认需求已逐项给出推荐方案（见 DECISIONS.md 待确认表），均未经用户批准。
+- 依赖：openid-client 6.9.1（浏览器 OIDC）、jose 6.2.19（API 验签）。
+- 迁移 `migrations/0002_sessions.sql`：sessions 表（本地应用成功）。
+- 认证模块 `src/server/auth/`：
+  - `config.ts`：配置校验，缺失/非法配置抛 ConfigError → 503 fail closed（禁 none/HS*、Issuer 必须 https）。
+  - `crypto.ts`：AES-256-GCM + HKDF 按用途派生密钥（auth-state / session-tokens 隔离）。
+  - `roles.ts`：OIDC_ROLES_CLAIM 点号路径解析，支持 `resource_access.*.roles` 通配；缺失/格式错误默认无角色。
+  - `oidc.ts`：Discovery（校验 Issuer 一致、缓存复用）、登录 URL（state/nonce/PKCE S256/resource indicator）、回调换码、刷新、End Session。
+  - `jwt.ts`：jose createRemoteJWKSet 边缘验签（算法白名单/Issuer/Audience/exp/nbf/sub/kid），区分过期以便刷新。
+  - `session.ts`：D1 会话 CRUD，令牌加密存储，过期/损坏即删即拒。
+  - `middleware.ts`：requireSession / requireBearer / requireAdmin，异常一律拒绝。
+- 路由 `/api/v1/auth/{login,callback,logout,me}`；returnTo 白名单防开放重定向。
+- 工程调整：`npm run types`（wrangler types）生成 `worker-configuration.d.ts`（运行时类型），移除 @cloudflare/workers-types 依赖引用。
+- 测试（workerd 模拟环境，41 个全部通过）：角色解析 9、JWT 验签 10（含过期/错 Issuer/错 Audience/缺 sub/alg=none/HS 混淆/nbf/未知 kid/ES384）、会话 6、OIDC 流程 9（mock IDP：发现/登录地址/换码/state 或 nonce 不匹配/刷新/登出）、路由 fail-closed 与 returnTo 白名单 7。
+- 冒烟验证（真实 wrangler dev）：/api/v1/health 200；未配置 OIDC 时 /api/v1/auth/login 503（fail closed）。
 
-### 阶段 1
+### 阶段 0 / 阶段 1（同前次记录，略）
 
-- 项目骨架：Workers + Hono + React + Vite + D1，前后端同仓同 Worker。
-- 实际版本：hono 4.13.23 / react 19.3.1 / vite 8.4.1 / vitest 5.1.2 / TypeScript 7.0.2 / wrangler 4.170.0 / @cloudflare/vitest-plugin 1.10.2。
-- 测试方案调整：原计划 @cloudflare/vitest-pool-workers 已弃用，改用官方更名后的 @cloudflare/vitest-plugin（测试跑在真实 workerd 内）。
-- 完成条件验证（实际执行结果）：
-  - `npm run build` 通过（tsc + vite build）。
-  - `npm run typecheck` 通过。
-  - `npm test`：2 个测试通过（health + D1 连通、SPA 路由回落），模拟环境（workerd/miniflare）。
-  - D1 baseline 迁移本地应用成功。
-  - `wrangler dev` 冒烟通过：/api/v1/health 返回 `{"status":"ok","db":"ok"}`，首页 200。
-- 本地提交：ae3902a（阶段 0 文档）、c19aa4d（阶段 1 骨架）；未推送远程。
+### 阶段 0 / 阶段 1
+
+- Git 仓库初始化（main + dev 分支，远程 origin 已关联，未推送）；文档体系与技术核实见 git 历史（ae3902a、c19aa4d、fa40216）。
+- 项目骨架：Workers + Hono + React + Vite + D1，前后端同仓同 Worker；hono 4.13.23 / react 19.3.1 / vite 8.4.1 / vitest 5.1.2 / wrangler 4.170.0 / @cloudflare/vitest-plugin 1.10.2。
+- 阶段 1 验证当时全部通过（build/typecheck/test/迁移/冒烟），现状由阶段 2 测试覆盖。
 
 ## 关键技术结论（详见 TECH-VERIFICATION.md）
 
@@ -48,10 +53,17 @@
 
 ## 已知缺陷
 
-无（当前无业务功能实现）。
+无已知实现缺陷。注意：浏览器登录完整链路（真实浏览器 + 真实 Logto）尚未验证，属下方待验证项而非缺陷。
+
+## 待办：Logto 配置清单（真实联调前置，由用户在 IDP 操作）
+
+1. 创建 Traditional Web 应用（机密客户端）：Redirect URI `http://localhost:8787/api/v1/auth/callback`；Post-logout URI `http://localhost:8787/`。
+2. 创建 API Resource，其标识填入 `OIDC_AUDIENCE`（不注册则签发不透明令牌，平台拒绝）。
+3. 配置 getCustomJwtClaims 向 Access Token 注入 `roles`（管理员用户需含 `OIDC_ADMIN_ROLES` 中角色，如 admin）。
+4. 将 `SITE_URL / OIDC_ISSUER / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET / OIDC_AUDIENCE / OIDC_ADMIN_ROLES / SESSION_SECRET` 填入本地 `.dev.vars`（参照 .dev.vars.example）。
 
 ## 需要用户决定的事项
 
-1. **批准启动报告与架构设计**（ARCHITECTURE.md + DECISIONS.md D1–D9），进入阶段 2。
+1. 阶段 2 代码已完成并通过模拟测试，确认后进入**阶段 3（S3 后端管理、凭据加密及连接测试）**。
 2. **13 项未确认需求**逐项确认或调整（DECISIONS.md 待确认表，含推荐方案）。
-3. **批准后是否推送远程仓库**（当前仅本地提交，推送由用户执行或明确授权）。
+3. 是否推送远程仓库（当前仅本地提交，推送由用户执行或明确授权）。
