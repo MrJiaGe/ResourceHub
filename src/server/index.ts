@@ -4,11 +4,13 @@ import { authRoute } from "./routes/auth";
 import { adminRoute } from "./routes/admin";
 import { publicResourceRoute } from "./routes/resources";
 import { downloadRoute } from "./routes/download";
+import { siteRoute } from "./routes/site";
 import type { AppEnv } from "./types";
 
 const app = new Hono<AppEnv>();
 
 app.route("/api/v1/auth", authRoute);
+app.route("/api/v1", siteRoute);
 app.route("/api/v1", healthRoute);
 app.route("/api/v1/admin", adminRoute);
 app.route("/api/v1/resources", publicResourceRoute);
