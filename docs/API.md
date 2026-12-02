@@ -1,0 +1,92 @@
+# API 接口规范
+
+状态：初稿（阶段 0 设计，随开发调整）。基础路径 `/api/v1`。
+
+## 约定
+
+- JSON 响应；错误统一结构：`{ "error": { "code": "...", "message": "..." } }`。
+- 浏览器认证：HttpOnly Secure 会话 Cookie；程序化认证：`Authorization: Bearer <access_token>`。
+- 所有鉴权在服务端执行；失败返回对应 HTTP 状态码（401/403/404/503），不返回 HTML。
+
+## 公开接口
+
+### GET /api/v1/health
+
+健康检查（含 D1 连通性）。响应：`{ "status": "ok" }`。
+
+### GET /f/{slug}
+
+资源详情页（HTML，前端路由/SSR 由架构定稿决定）。
+
+### GET /d/{slug}
+
+永久直接下载地址。
+
+- 公开资源：流式返回文件。
+- 受限资源：浏览器用户未登录→引导登录页面；无权限→403 页面；API 客户端（带 Bearer Token）→401/403 JSON。
+- 已下架/不存在→404；存储异常→503。
+- 支持 HEAD、Range（206/416）、ETag、条件请求。
+
+## 认证接口
+
+### GET /api/v1/auth/login
+
+发起 OIDC Authorization Code + PKCE 登录（生成 state/nonce/verifier）。
+
+### GET /api/v1/auth/callback
+
+OIDC 回调：校验 state/nonce，换取令牌，建立会话，重定向回原页面。
+
+### POST /api/v1/auth/logout
+
+销毁会话并执行 IDP 登出（如 End Session Endpoint 可用）。
+
+### GET /api/v1/auth/me
+
+返回当前登录用户信息（身份、解析后的角色、是否管理员）。
+
+## 下载 API
+
+### POST /api/v1/resources/{slug}/download
+
+`Authorization: Bearer <access_token>`。校验签名/Issuer/Audience/有效期/角色权限后返回：
+
+```json
+{
+  "slug": "launcher",
+  "name": "...",
+  "fileName": "...",
+  "fileSize": 123456,
+  "version": "1.0.0",
+  "sha256": "（如有）",
+  "downloadUrl": "https://<site>/d/launcher",
+  "authRequired": true
+}
+```
+
+`downloadUrl` 始终指向 ResourceHub 自身；受限资源下载时仍需携带 Authorization 头。
+
+## 管理接口（需管理员角色，独立服务端校验）
+
+### S3 后端
+
+- `GET /api/v1/admin/backends`：列表（不返回 Secret）。
+- `POST /api/v1/admin/backends`：添加（凭据服务端加密后入库）。
+- `PUT /api/v1/admin/backends/{id}`：修改。
+- `POST /api/v1/admin/backends/{id}/test`：连接测试（HeadBucket/ListObjects 轻量探测）。
+- `PATCH /api/v1/admin/backends/{id}/enabled`：启用/停用。
+- `DELETE /api/v1/admin/backends/{id}`：仅允许删除无资源引用的后端。
+
+### 资源
+
+- `GET /api/v1/admin/resources`：列表（分页）。
+- `POST /api/v1/admin/resources`：发布（指定后端 + Object Key，服务端 HeadObject 获取元数据）。
+- `PUT /api/v1/admin/resources/{id}`：修改信息/权限/版本/SHA-256。
+- `PATCH /api/v1/admin/resources/{id}/published`：发布/下架。
+- `DELETE /api/v1/admin/resources/{id}`：仅删除记录，不删 S3 文件。
+
+## 尚未确定（不在 MVP）
+
+- 临时下载 Ticket 签发接口（见 DECISIONS.md 待确认项）。
+- 下载统计接口。
+- latest 版本链接与自动更新清单 API。

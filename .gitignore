@@ -1,0 +1,28 @@
+# 依赖
+node_modules/
+
+# 构建产物
+dist/
+.dev/
+
+# Wrangler 本地状态与日志
+.wrangler/
+
+# 本地开发环境配置（含真实密钥，禁止提交）
+.dev.vars
+*.dev.vars
+
+# 环境变量文件
+.env
+.env.*
+
+# IDE
+.idea/
+.vscode/
+
+# Trae 工作区内部文件
+.trae/
+
+# 系统文件
+Thumbs.db
+.DS_Store

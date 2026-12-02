@@ -1,0 +1,93 @@
+# 数据库结构（D1）
+
+状态：初稿（阶段 0 设计，随架构定稿与实际开发调整）。
+
+## 原则
+
+- 仅存业务元数据，禁止存储文件内容/二进制。
+- SQL Migration 管理（`migrations/` 目录，`wrangler d1 migrations`）；明确迁移与回滚策略。
+- 参数化查询防注入；合理唯一约束与索引，避免全表扫描；减少读写消耗。
+- 资源与存储后端引用关系用外键保证。
+
+## 表结构初稿
+
+### s3_backends — S3 存储后端
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | TEXT PK | 内部 ID（uuid） |
+| name | TEXT UNIQUE | 存储名称 |
+| endpoint | TEXT | S3 Endpoint |
+| region | TEXT | Region |
+| bucket | TEXT | Bucket 名 |
+| access_key_id | TEXT | Access Key ID（明文，非机密部分） |
+| secret_encrypted | BLOB | Secret Access Key 密文（AES-256-GCM，含 IV 与密钥版本） |
+| path_style | INTEGER | 1=path-style，0=virtual-hosted-style |
+| enabled | INTEGER | 启用状态 |
+| created_at / updated_at | TEXT | 时间戳 |
+
+索引：`UNIQUE(name)`；资源表按 backend_id 建索引。
+
+### resources — 资源记录
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | TEXT PK | 内部 ID（uuid） |
+| slug | TEXT UNIQUE | 自定义 Slug（永久链接标识） |
+| display_name | TEXT | 展示名称 |
+| file_name | TEXT | 文件名 |
+| file_size | INTEGER | 字节数 |
+| content_type | TEXT | 文件类型 |
+| description | TEXT | 文件描述 |
+| backend_id | TEXT FK→s3_backends.id | 所属后端 |
+| object_key | TEXT | S3 Object Key |
+| object_version | TEXT | 对象版本标识（ETag 等），参与缓存键 |
+| version_label | TEXT NULL | 可选版本号 |
+| sha256 | TEXT NULL | 可选完整性校验值 |
+| published | INTEGER | 发布状态（1=已发布） |
+| cache_policy | TEXT | 缓存策略 |
+| created_at / updated_at | TEXT | 时间戳 |
+
+索引：`UNIQUE(slug)`；`INDEX(backend_id)`。
+
+### resource_permissions — 资源访问权限
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | TEXT PK | 内部 ID |
+| resource_id | TEXT FK→resources.id | 资源 |
+| role | TEXT | 要求的角色（一行一角色） |
+
+- 无对应行 = 公开资源；有行 = 受限资源，需匹配任意一行角色（默认任意匹配策略，见 DECISIONS.md）。
+- 索引：`INDEX(resource_id)`；`UNIQUE(resource_id, role)`。
+
+### sessions — 浏览器登录会话（待架构定稿确认）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | TEXT PK | 会话 ID（随机，HttpOnly Cookie 携带） |
+| idp_sub_pair | TEXT | issuer + subject（用户唯一身份） |
+| refresh_token_encrypted | BLOB NULL | 加密存储的 Refresh Token（避免暴露给浏览器） |
+| expires_at | TEXT | 过期时间 |
+| created_at | TEXT | 创建时间 |
+
+索引：`INDEX(expires_at)`（定期清理）；`INDEX(idp_sub_pair)`。
+
+### audit_logs — 管理操作记录（最小集）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | TEXT PK | 内部 ID |
+| actor_sub | TEXT | 操作者 issuer+subject |
+| action | TEXT | 操作类型（publish/update/unpublish/delete/permission/backend） |
+| target | TEXT | 目标对象 |
+| detail | TEXT NULL | 摘要 |
+| created_at | TEXT | 时间 |
+
+仅记录管理操作；下载行为默认不写日志（见 DECISIONS.md）。
+
+## 迁移策略
+
+- `migrations/0001_*.sql` 起按序编号；本地用 `wrangler d1 migrations apply DB --local` 验证。
+- 生产迁移必须在用户明确授权后执行；自动部署流程中 Migration 处理方式见 DEPLOYMENT.md。
+- 回滚策略：破坏性变更前先备份（D1 导出）；新增列默认可空或有默认值，保证前向兼容。
