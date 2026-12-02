@@ -1,3 +1,23 @@
 # 本地开发敏感配置模板
 # 复制为 .dev.vars 并填入真实值；.dev.vars 已加入 .gitignore，禁止提交
-# 阶段 2+ 引入 OIDC 后在此填入 OIDC_CLIENT_SECRET / SESSION_SECRET / ENCRYPTION_KEY 等
+
+# ---- 阶段 2：OIDC 认证（必需）----
+# Logto 配置步骤见 docs/STATUS.md 的 Logto 配置清单
+SITE_URL=http://localhost:8787
+OIDC_ISSUER=https://your-logto-domain/oidc
+OIDC_CLIENT_ID=your-client-id
+OIDC_CLIENT_SECRET=your-client-secret
+OIDC_AUDIENCE=https://your-api-resource-identifier
+# OIDC_RESOURCE 与 OIDC_AUDIENCE 相同时可省略
+# OIDC_RESOURCE=
+# OIDC_SCOPES=openid profile
+# OIDC_ROLES_CLAIM=roles
+OIDC_ADMIN_ROLES=admin
+# OIDC_ALLOWED_ALGORITHMS=RS256,ES256,ES384
+# OIDC_CLOCK_TOLERANCE=60
+
+# 会话密钥（必需）：openssl rand -base64 32
+SESSION_SECRET=replace-with-random-32-byte-secret
+
+# ---- 阶段 3+：预留 ----
+# ENCRYPTION_KEY=（S3 凭据加密主密钥，与 SESSION_SECRET 隔离）

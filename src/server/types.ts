@@ -2,5 +2,34 @@
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
+  // 站点
+  SITE_NAME?: string;
+  SITE_URL?: string;
+  // OIDC（部署级配置，敏感项走 Worker Secrets）
+  OIDC_ISSUER?: string;
+  OIDC_CLIENT_ID?: string;
+  OIDC_CLIENT_SECRET?: string;
+  OIDC_AUDIENCE?: string;
+  OIDC_RESOURCE?: string;
+  OIDC_SCOPES?: string;
+  OIDC_ROLES_CLAIM?: string;
+  OIDC_ADMIN_ROLES?: string;
+  OIDC_ALLOWED_ALGORITHMS?: string;
+  OIDC_CLOCK_TOLERANCE?: string;
+  // 会话
+  SESSION_TTL?: string;
+  SESSION_SECRET?: string;
   [key: string]: unknown;
 }
+
+// 通过身份与权限校验后的用户上下文（由 auth 中间件注入）
+export interface AuthUser {
+  /** 用户唯一身份：issuer|subject */
+  subPair: string;
+  /** 从可信令牌解析出的角色 */
+  roles: string[];
+  /** 是否管理员（OIDC_ADMIN_ROLES 匹配） */
+  isAdmin: boolean;
+}
+
+export type AppEnv = { Bindings: Env; Variables: { user: AuthUser } };

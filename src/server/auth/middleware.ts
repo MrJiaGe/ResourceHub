@@ -1,0 +1,146 @@
+// 认证中间件：浏览器会话（requireSession）、Bearer 令牌（requireBearer）、管理员（requireAdmin）
+// 任何配置、D1、JWKS、解密异常均按拒绝处理，禁止放行（fail closed）
+import type { Context, MiddlewareHandler } from "hono";
+import { getCookie } from "hono/cookie";
+import { ConfigError, getAuthConfig, type AuthConfig } from "./config";
+import { deriveKey } from "./crypto";
+import { createTokenVerifier, TokenVerifyError, type VerifiedIdentity } from "./jwt";
+import { getIdpContext, refreshTokens, type IdpContext } from "./oidc";
+import { destroySession, getSession, updateSessionTokens } from "./session";
+import { isAdmin } from "./roles";
+import type { AppEnv, AuthUser, Env } from "../types";
+
+export const SESSION_COOKIE = "rh_session";
+
+interface AuthContext {
+  cfg: AuthConfig;
+  idp: IdpContext;
+  verify: (token: string) => Promise<VerifiedIdentity>;
+}
+
+async function resolveAuthContext(env: Env): Promise<AuthContext> {
+  const cfg = getAuthConfig(env);
+  const idp = await getIdpContext(cfg);
+  const verifyToken = createTokenVerifier(idp.jwksUri);
+  return { cfg, idp, verify: (token) => verifyToken(token, cfg) };
+}
+
+/** 配置缺失 → 503（部署错误，需部署者修复）；其他异常 → 503 且不泄露内部细节 */
+function serviceErrorResponse(c: Context<AppEnv>, e: unknown): Response {
+  if (e instanceof ConfigError) {
+    return c.json({ error: { code: "config_error", message: e.message } }, 503);
+  }
+  console.error("auth service error:", e);
+  return c.json({ error: { code: "service_unavailable", message: "认证服务暂时不可用" } }, 503);
+}
+
+function unauthenticated(c: Context<AppEnv>): Response {
+  return c.json({ error: { code: "unauthenticated", message: "未登录或登录已过期" } }, 401);
+}
+
+/** 浏览器会话认证：Cookie → D1 会话 → 解密 Access Token → 验签 → 角色；过期时尝试刷新一次 */
+export function requireSession(): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    let ctx: AuthContext;
+    try {
+      ctx = await resolveAuthContext(c.env);
+    } catch (e) {
+      return serviceErrorResponse(c, e);
+    }
+
+    const sessionId = getCookie(c, SESSION_COOKIE);
+    if (!sessionId) return unauthenticated(c);
+
+    let user: AuthUser;
+    try {
+      const key = await deriveKey(c.env.SESSION_SECRET!, "session");
+      const record = await getSession(c.env.DB, key, sessionId);
+      if (!record) return unauthenticated(c);
+
+      let identity: VerifiedIdentity;
+      try {
+        identity = await ctx.verify(record.tokens.accessToken);
+      } catch (e) {
+        // 仅当令牌确因过期失效时尝试刷新一次；刷新失败或仍无效一律拒绝
+        if (e instanceof TokenVerifyError && e.code === "JWT_EXPIRED" && record.tokens.refreshToken) {
+          const refreshed = await refreshTokens(ctx.idp, record.tokens.refreshToken);
+          identity = await ctx.verify(refreshed.accessToken);
+          await updateSessionTokens(c.env.DB, key, record.id, {
+            accessToken: refreshed.accessToken,
+            refreshToken: refreshed.refreshToken ?? record.tokens.refreshToken,
+          });
+        } else {
+          throw e;
+        }
+      }
+
+      user = {
+        subPair: identity.subPair,
+        roles: identity.roles,
+        isAdmin: isAdmin(identity.roles, ctx.cfg.adminRoles),
+      };
+    } catch (e) {
+      if (e instanceof ConfigError) return serviceErrorResponse(c, e);
+      console.error("session auth error:", e);
+      return unauthenticated(c);
+    }
+
+    c.set("user", user);
+    await next();
+  };
+}
+
+/** 程序化 API 认证：Authorization: Bearer <JWT>，边缘验签，不走会话 */
+export function requireBearer(): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    let ctx: AuthContext;
+    try {
+      ctx = await resolveAuthContext(c.env);
+    } catch (e) {
+      return serviceErrorResponse(c, e);
+    }
+
+    const header = c.req.header("Authorization");
+    if (!header?.startsWith("Bearer ")) return unauthenticated(c);
+    const token = header.slice(7).trim();
+    if (!token) return unauthenticated(c);
+
+    let user: AuthUser;
+    try {
+      const identity = await ctx.verify(token);
+      user = {
+        subPair: identity.subPair,
+        roles: identity.roles,
+        isAdmin: isAdmin(identity.roles, ctx.cfg.adminRoles),
+      };
+    } catch (e) {
+      if (e instanceof ConfigError) return serviceErrorResponse(c, e);
+      console.error("bearer auth error:", e);
+      return unauthenticated(c);
+    }
+
+    c.set("user", user);
+    await next();
+  };
+}
+
+/** 管理接口守卫：必须先经 requireSession/requireBearer 注入用户，再校验管理员角色 */
+export function requireAdmin(): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const user = c.get("user");
+    if (!user?.isAdmin) {
+      return c.json({ error: { code: "forbidden", message: "需要管理员角色" } }, 403);
+    }
+    await next();
+  };
+}
+
+/** 登出时清理会话记录；会话 Cookie 缺失或会话无效不视为错误 */
+export async function destroySessionIfExists(env: Env, sessionId: string | undefined): Promise<void> {
+  if (!sessionId) return;
+  try {
+    await destroySession(env.DB, sessionId);
+  } catch (e) {
+    console.error("logout cleanup error:", e);
+  }
+}
