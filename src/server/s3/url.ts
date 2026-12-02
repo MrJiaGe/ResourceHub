@@ -51,3 +51,30 @@ export function buildBucketUrl(endpoint: string, bucket: string, pathStyle: bool
   const port = base.port ? `:${base.port}` : "";
   return new URL(`https://${bucket}.${host}${port}`);
 }
+
+/** 对象 Key 校验：拒绝 `..`、前导 `/`、反斜杠与空串；允许嵌套路径（fail closed） */
+export function validateObjectKey(key: string): void {
+  if (!key || key.trim().length === 0) {
+    throw new ValidationError("objectKey 不能为空");
+  }
+  if (key.includes("\\")) {
+    throw new ValidationError("objectKey 不允许包含反斜杠");
+  }
+  if (key.startsWith("/")) {
+    throw new ValidationError("objectKey 不允许以 / 开头");
+  }
+  const segments = key.split("/");
+  if (segments.some((s) => s === ".." || s.length === 0)) {
+    throw new ValidationError("objectKey 包含非法路径段");
+  }
+}
+
+/** 构建对象级访问 URL（在 bucket URL 基础上追加 key，各段单独编码） */
+export function buildObjectUrl(endpoint: string, bucket: string, objectKey: string, pathStyle: boolean): URL {
+  validateObjectKey(objectKey);
+  const bucketUrl = buildBucketUrl(endpoint, bucket, pathStyle);
+  const encoded = objectKey.split("/").map((s) => encodeURIComponent(s)).join("/");
+  const url = new URL(bucketUrl.toString());
+  url.pathname = `${url.pathname.replace(/\/$/, "")}/${encoded}`;
+  return url;
+}

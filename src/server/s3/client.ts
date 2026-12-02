@@ -1,7 +1,7 @@
 // S3 客户端：SigV4 请求头签名（aws4fetch AwsV4Signer）+ 连接测试
 // 禁止跟随重定向（SSRF 对策）；不生成预签名 URL（需求第 11 节）
 import { AwsV4Signer } from "aws4fetch";
-import { buildBucketUrl } from "./url";
+import { buildBucketUrl, buildObjectUrl } from "./url";
 import type { ConnectionTestResult } from "./types";
 
 export interface S3FetchLike {
@@ -56,4 +56,67 @@ export async function headBucket(
   } catch {
     return { ok: false, message: "连接失败（网络错误或配置无效）" };
   }
+}
+
+export interface ObjectMetadataResult {
+  ok: boolean;
+  status?: number;
+  size?: number;
+  contentType?: string;
+  etag?: string;
+  lastModified?: string;
+}
+
+async function signAndFetch(
+  credentials: S3RequestCredentials,
+  method: "GET" | "HEAD",
+  objectKey: string,
+  fetchImpl: S3FetchLike,
+): Promise<Response> {
+  const url = buildObjectUrl(credentials.endpoint, credentials.bucket, objectKey, credentials.pathStyle);
+  const signer = new AwsV4Signer({
+    method,
+    url: url.toString(),
+    accessKeyId: credentials.accessKeyId,
+    secretAccessKey: credentials.secretAccessKey,
+    service: "s3",
+    region: credentials.region,
+  });
+  const signed = await signer.sign();
+  return fetchImpl(signed.url, { method: signed.method, headers: signed.headers, redirect: "manual", body: null });
+}
+
+/** HeadObject：采集对象元数据；失败信息通用化 */
+export async function headObject(
+  credentials: S3RequestCredentials,
+  objectKey: string,
+  fetchImpl: S3FetchLike = fetch,
+): Promise<ObjectMetadataResult> {
+  try {
+    const res = await signAndFetch(credentials, "HEAD", objectKey, fetchImpl);
+    if (res.status < 200 || res.status >= 300) {
+      return { ok: false, status: res.status };
+    }
+    const sizeHeader = res.headers.get("content-length");
+    const size = sizeHeader ? Number.parseInt(sizeHeader, 10) : undefined;
+    return {
+      ok: true,
+      status: res.status,
+      size: size !== undefined && Number.isFinite(size) ? size : undefined,
+      contentType: res.headers.get("content-type") ?? undefined,
+      etag: res.headers.get("etag")?.replaceAll('"', "") ?? undefined,
+      lastModified: res.headers.get("last-modified") ?? undefined,
+    };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/** GetObject：返回完整 Response（含流式 body），供下载引擎透传；调用方负责状态码判断 */
+export async function getObject(
+  credentials: S3RequestCredentials,
+  objectKey: string,
+  fetchImpl: S3FetchLike = fetch,
+): Promise<Response> {
+  return signAndFetch(credentials, "GET", objectKey, fetchImpl);
 }

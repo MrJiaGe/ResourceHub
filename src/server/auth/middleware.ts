@@ -38,6 +38,82 @@ function unauthenticated(c: Context<AppEnv>): Response {
   return c.json({ error: { code: "unauthenticated", message: "未登录或登录已过期" } }, 401);
 }
 
+/** 从 Cookie 请求头解析指定 cookie 值（不依赖 Hono Context） */
+function getCookieValue(cookieHeader: string | null, name: string): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const trimmed = part.trim();
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    if (trimmed.slice(0, eq) === name) {
+      return trimmed.slice(eq + 1);
+    }
+  }
+  return null;
+}
+
+/** 由会话 ID 解析用户（含令牌过期时的一次性刷新）；失败一律 null */
+async function sessionAuthUser(env: Env, ctx: AuthContext, sessionId: string): Promise<AuthUser | null> {
+  const key = await deriveKey(env.SESSION_SECRET!, "session");
+  const record = await getSession(env.DB, key, sessionId);
+  if (!record) return null;
+
+  let identity: VerifiedIdentity;
+  try {
+    identity = await ctx.verify(record.tokens.accessToken);
+  } catch (e) {
+    // 仅当令牌确因过期失效时尝试刷新一次；刷新失败或仍无效一律拒绝
+    if (e instanceof TokenVerifyError && e.code === "JWT_EXPIRED" && record.tokens.refreshToken) {
+      const refreshed = await refreshTokens(ctx.idp, record.tokens.refreshToken);
+      identity = await ctx.verify(refreshed.accessToken);
+      await updateSessionTokens(env.DB, key, record.id, {
+        accessToken: refreshed.accessToken,
+        refreshToken: refreshed.refreshToken ?? record.tokens.refreshToken,
+      });
+    } else {
+      throw e;
+    }
+  }
+  return {
+    subPair: identity.subPair,
+    roles: identity.roles,
+    isAdmin: isAdmin(identity.roles, ctx.cfg.adminRoles),
+  };
+}
+
+/**
+ * 请求级身份解析（供下载引擎/公开接口复用，不依赖 Hono Context）：
+ * Bearer 头优先（程序化客户端），否则会话 Cookie（浏览器）。
+ * 身份无效返回 null；配置/服务异常向上抛出由调用方按 503 处理（fail closed）。
+ */
+export async function authenticateRequest(env: Env, request: Request): Promise<AuthUser | null> {
+  const ctx = await resolveAuthContext(env);
+  const authz = request.headers.get("Authorization");
+  if (authz?.startsWith("Bearer ")) {
+    const token = authz.slice(7).trim();
+    if (!token) return null;
+    try {
+      const identity = await ctx.verify(token);
+      return {
+        subPair: identity.subPair,
+        roles: identity.roles,
+        isAdmin: isAdmin(identity.roles, ctx.cfg.adminRoles),
+      };
+    } catch {
+      return null;
+    }
+  }
+  const sessionId = getCookieValue(request.headers.get("Cookie"), SESSION_COOKIE);
+  if (!sessionId) return null;
+  try {
+    return await sessionAuthUser(env, ctx, sessionId);
+  } catch (e) {
+    if (e instanceof ConfigError) throw e;
+    console.error("session auth error:", e);
+    return null;
+  }
+}
+
 /** 浏览器会话认证：Cookie → D1 会话 → 解密 Access Token → 验签 → 角色；过期时尝试刷新一次 */
 export function requireSession(): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
@@ -53,32 +129,9 @@ export function requireSession(): MiddlewareHandler<AppEnv> {
 
     let user: AuthUser;
     try {
-      const key = await deriveKey(c.env.SESSION_SECRET!, "session");
-      const record = await getSession(c.env.DB, key, sessionId);
-      if (!record) return unauthenticated(c);
-
-      let identity: VerifiedIdentity;
-      try {
-        identity = await ctx.verify(record.tokens.accessToken);
-      } catch (e) {
-        // 仅当令牌确因过期失效时尝试刷新一次；刷新失败或仍无效一律拒绝
-        if (e instanceof TokenVerifyError && e.code === "JWT_EXPIRED" && record.tokens.refreshToken) {
-          const refreshed = await refreshTokens(ctx.idp, record.tokens.refreshToken);
-          identity = await ctx.verify(refreshed.accessToken);
-          await updateSessionTokens(c.env.DB, key, record.id, {
-            accessToken: refreshed.accessToken,
-            refreshToken: refreshed.refreshToken ?? record.tokens.refreshToken,
-          });
-        } else {
-          throw e;
-        }
-      }
-
-      user = {
-        subPair: identity.subPair,
-        roles: identity.roles,
-        isAdmin: isAdmin(identity.roles, ctx.cfg.adminRoles),
-      };
+      user = (await sessionAuthUser(c.env, ctx, sessionId)) ?? (() => {
+        throw new Error("session not found");
+      })();
     } catch (e) {
       if (e instanceof ConfigError) return serviceErrorResponse(c, e);
       console.error("session auth error:", e);

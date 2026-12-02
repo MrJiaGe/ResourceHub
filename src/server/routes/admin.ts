@@ -14,6 +14,13 @@ import {
   testBackend,
   updateBackend,
 } from "../s3/service";
+import {
+  deleteResource,
+  listResources,
+  publishResource,
+  setResourcePublished,
+  updateResource,
+} from "../resources/service";
 import { ValidationError } from "../s3/url";
 import type { AppEnv } from "../types";
 
@@ -136,6 +143,96 @@ adminRoute.patch("/backends/:id/enabled", async (c) => {
 adminRoute.delete("/backends/:id", async (c) => {
   try {
     await deleteBackend(c.env.DB, c.req.param("id"));
+    return c.json({ deleted: true });
+  } catch (e) {
+    return errorResponse(c, e);
+  }
+});
+
+// ---- 资源管理 ----
+
+// 列表（分页）
+adminRoute.get("/resources", async (c) => {
+  const limitParam = Number.parseInt(c.req.query("limit") ?? "20", 10);
+  const offsetParam = Number.parseInt(c.req.query("offset") ?? "0", 10);
+  const limit = Number.isFinite(limitParam) && limitParam > 0 && limitParam <= 100 ? limitParam : 20;
+  const offset = Number.isFinite(offsetParam) && offsetParam >= 0 ? offsetParam : 0;
+  try {
+    return c.json({ resources: await listResources(c.env.DB, limit, offset) });
+  } catch (e) {
+    return errorResponse(c, e);
+  }
+});
+
+// 发布（仅发布已存在的 S3 对象；HeadObject 采集元数据，失败中止）
+adminRoute.post("/resources", async (c) => {
+  const body = await parseJsonBody(c);
+  if (!body) return errorResponse(c, new ValidationError("请求体不是合法 JSON 对象"));
+  try {
+    const summary = await publishResource(
+      c.env.DB,
+      c.env,
+      {
+        slug: body.slug as string,
+        displayName: body.displayName as string,
+        description: body.description as string | undefined,
+        backendId: body.backendId as string,
+        objectKey: body.objectKey as string,
+        versionLabel: body.versionLabel as string | undefined,
+        sha256: body.sha256 as string | undefined,
+        permissions: body.permissions as string[] | undefined,
+        published: body.published as boolean | undefined,
+      },
+    );
+    return c.json({ resource: summary }, 201);
+  } catch (e) {
+    return errorResponse(c, e);
+  }
+});
+
+// 修改（backend/objectKey 变更时重新 HeadObject；permissions 全量替换）
+adminRoute.put("/resources/:id", async (c) => {
+  const body = await parseJsonBody(c);
+  if (!body) return errorResponse(c, new ValidationError("请求体不是合法 JSON 对象"));
+  try {
+    const summary = await updateResource(
+      c.env.DB,
+      c.env,
+      c.req.param("id"),
+      {
+        slug: body.slug as string,
+        displayName: body.displayName as string,
+        description: body.description as string | undefined,
+        backendId: body.backendId as string,
+        objectKey: body.objectKey as string,
+        versionLabel: body.versionLabel as string | undefined,
+        sha256: body.sha256 as string | undefined,
+        permissions: body.permissions as string[] | undefined,
+      },
+    );
+    return c.json({ resource: summary });
+  } catch (e) {
+    return errorResponse(c, e);
+  }
+});
+
+// 发布/下架
+adminRoute.patch("/resources/:id/published", async (c) => {
+  const body = await parseJsonBody(c);
+  if (!body || typeof body.published !== "boolean") {
+    return errorResponse(c, new ValidationError("请求体需包含布尔字段 published"));
+  }
+  try {
+    return c.json({ resource: await setResourcePublished(c.env.DB, c.req.param("id"), body.published) });
+  } catch (e) {
+    return errorResponse(c, e);
+  }
+});
+
+// 删除记录（不删 S3 原始文件）
+adminRoute.delete("/resources/:id", async (c) => {
+  try {
+    await deleteResource(c.env.DB, c.req.param("id"));
     return c.json({ deleted: true });
   } catch (e) {
     return errorResponse(c, e);
