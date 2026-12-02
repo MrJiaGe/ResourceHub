@@ -1,0 +1,3 @@
+-- ResourceHub D1 基线迁移
+-- 业务表结构（s3_backends / resources / resource_permissions / sessions / audit_logs）
+-- 将在阶段 2 起按 docs/DATABASE.md 逐步引入
