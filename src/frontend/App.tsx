@@ -1,11 +1,105 @@
+import { useEffect, useState } from "react";
+import { navigateToLogin, navigateToLogout } from "./api";
+import { AuthProvider, useAuth } from "./context/AuthContext";
+import { SiteProvider, useSite } from "./context/SiteContext";
+import { Button, ErrorState, ToastProvider, t } from "./components/ui";
+import { matchRoute, navigate, usePathname } from "./router";
+import Home from "./pages/Home";
+import ResourcePage from "./pages/ResourcePage";
+import AdminHome from "./pages/admin/AdminHome";
+import BackendsPage from "./pages/admin/BackendsPage";
+import ResourcesPage from "./pages/admin/ResourcesPage";
+
+type Theme = "light" | "dark";
+
+function applyTheme(theme: Theme): void {
+  document.documentElement.dataset.theme = theme;
+}
+
+function Header() {
+  const site = useSite();
+  const { user, loading } = useAuth();
+  const pathname = usePathname();
+  const [theme, setTheme] = useState<Theme>(() => {
+    const saved = localStorage.getItem("theme");
+    if (saved === "light" || saved === "dark") return saved;
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  });
+
+  useEffect(() => {
+    applyTheme(theme);
+  }, [theme]);
+
+  const toggleTheme = () => {
+    const next: Theme = theme === "dark" ? "light" : "dark";
+    localStorage.setItem("theme", next);
+    setTheme(next);
+  };
+
+  const onLink = (path: string) => (e: React.MouseEvent) => {
+    e.preventDefault();
+    navigate(path);
+  };
+
+  return (
+    <header className="app-header">
+      <a href="/" className="brand" onClick={onLink("/")}>
+        {site.siteLogoUrl ? <img src={site.siteLogoUrl} alt="" /> : null}
+        {site.siteName}
+      </a>
+      <span className="spacer" />
+      {user?.isAdmin ? (
+        <a href="/admin" className="btn btn-ghost" onClick={onLink("/admin")}>
+          {t.site.admin}
+        </a>
+      ) : null}
+      <Button variant="ghost" onClick={toggleTheme} title={t.site.themeToggle}>
+        {theme === "dark" ? "浅色" : "深色"}
+      </Button>
+      {!loading && user ? (
+        <Button variant="ghost" onClick={() => navigateToLogout()}>
+          {t.site.logout}
+        </Button>
+      ) : null}
+      {!loading && !user ? (
+        <Button variant="ghost" onClick={() => navigateToLogin(pathname)}>
+          {t.site.login}
+        </Button>
+      ) : null}
+    </header>
+  );
+}
+
+function Routes() {
+  const pathname = usePathname();
+  const route = matchRoute(pathname);
+  switch (route.name) {
+    case "home":
+      return <Home />;
+    case "resource":
+      return <ResourcePage slug={route.slug} />;
+    case "admin":
+      return <AdminHome />;
+    case "adminBackends":
+      return <BackendsPage />;
+    case "adminResources":
+      return <ResourcesPage />;
+    default:
+      return <ErrorState title="404" hint="页面不存在" />;
+  }
+}
+
 export default function App() {
   return (
-    <main className="container">
-      <section className="card">
-        <h1>ResourceHub</h1>
-        <p className="subtitle">开源资源下载与分发平台</p>
-        <p className="hint">项目初始化中，功能开发见 docs/ROADMAP.md</p>
-      </section>
-    </main>
+    <SiteProvider>
+      <AuthProvider>
+        <ToastProvider>
+          <Header />
+          <main className="app-main">
+            <Routes />
+          </main>
+        </ToastProvider>
+      </AuthProvider>
+    </SiteProvider>
   );
 }
