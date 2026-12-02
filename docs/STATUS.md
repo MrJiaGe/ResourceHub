@@ -117,7 +117,8 @@
 
 ## 已知缺陷
 
-无已知实现缺陷。注意：浏览器登录完整链路（真实浏览器 + 真实 Logto）尚未验证，属下方待验证项而非缺陷。
+1. **已修复（待回归确认）**：`wrangler.jsonc` 缺少 `assets.run_worker_first`，导致带 `Sec-Fetch-Mode: navigate` 的浏览器导航请求访问 `/api/*` 时被静态资源 SPA 回落截获（返回 index.html），Worker 路由不执行——登录跳转在真实浏览器中显示 SPA 404 页。已在 assets 配置加 `run_worker_first: ["/api/*"]` 修复，curl 带 navigate 头复验 302 正常（实际测试已确认）。生产部署同样需要该配置。
+2. **未解决（阶段 8 续查）**：真实 Logto 登录回调 `/auth/callback` 已返回 302（回调处理成功），但随后的 `/auth/me` 会话验证报 `TokenVerifyError: 令牌验证失败（JWT_VERIFY_FAILED）`，位于 `jwt.ts:47 verifyAccessToken`（经 `middleware.ts:63 sessionAuthUser`）。怀疑方向：a) Logto 签发不透明令牌（API Resource 未注册/未匹配，需核对 Logto Console 的 API 资源标识与 getCustomJwtClaims 配置）；b) 令牌 aud 与 OIDC_AUDIENCE 不匹配；c) 算法/JWKS 问题。已在 wrangler dev 日志中复现，可稳定调查。
 
 ## 待办：Logto 配置清单（真实联调前置，由用户在 IDP 操作）
 
@@ -134,6 +135,6 @@
 
 ## 需要用户决定的事项
 
-1. 阶段 7 代码已完成并通过模拟测试与浏览器冒烟，确认后进入**阶段 8（安全审计、自动化测试补全及免费套餐性能验证）**——该阶段含真实环境验证项，需要用户授权部署测试环境。
+1. **阶段 8 进行中（尚未完成）**。已完成：`.dev.vars` 真实联调配置（S3 凭据不入文件）、wrangler dev 启动、`GET /api/v1/site` 与 404 JSON 冒烟通过、Logto discovery 连通性确认（HTTP 200）、登录 302 跳转验证通过；发现并修复 `run_worker_first` 缺陷。剩余：TokenVerifyError 排查（见已知缺陷 2）→ 浏览器登录闭环 → 管理后台配置 S3 后端 → 真实 S3 下载/Range 端到端 → 安全审计与测试补全 → Free 10ms CPU 实测（需部署测试环境）。
 2. **13 项未确认需求**剩余 10 项逐项确认或调整（DECISIONS.md 待确认表）。
 3. 是否推送远程仓库（当前仅本地提交，推送由用户执行或明确授权）。
