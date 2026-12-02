@@ -26,4 +26,19 @@ describe("GET /api/v1/health", () => {
     expect(JSON.stringify(json)).not.toContain("SECRET");
     expect(JSON.stringify(json)).not.toContain("KEY");
   });
+
+  it("未匹配 API 路径返回 404 JSON 而非 HTML（需求第 10 节）", async () => {
+    const res = await SELF.fetch("https://example.com/api/v1/unknown-path");
+    expect(res.status).toBe(404);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    const json = (await res.json()) as { error: { code: string } };
+    expect(json.error.code).toBe("not_found");
+  });
+
+  it("响应包含安全响应头", async () => {
+    const res = await SELF.fetch("https://example.com/api/v1/site");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(res.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
+    expect(res.headers.get("x-frame-options")).toBe("DENY");
+  });
 });
