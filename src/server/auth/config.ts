@@ -92,7 +92,7 @@ export function getAuthConfig(env: Env): AuthConfig {
     clientSecret: env.OIDC_CLIENT_SECRET!,
     audience: env.OIDC_AUDIENCE!,
     resource: env.OIDC_RESOURCE?.trim() || env.OIDC_AUDIENCE!,
-    scopes: env.OIDC_SCOPES?.trim() || "openid profile",
+    scopes: env.OIDC_SCOPES?.trim() || "openid profile roles",
     rolesClaim: env.OIDC_ROLES_CLAIM?.trim() || "roles",
     adminRoles,
     allowedAlgorithms: allowedAlgorithms.length > 0 ? allowedAlgorithms : ["RS256", "ES256", "ES384"],

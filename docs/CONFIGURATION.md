@@ -18,8 +18,8 @@
 | OIDC_CLIENT_ID | OIDC 客户端 ID | 必填 |
 | OIDC_AUDIENCE | 资源 API Audience；使用 Logto 时为 API Resource 标识（不注册 Resource 会签发不透明令牌，平台拒绝，Fail closed） | 必填 |
 | OIDC_RESOURCE | 授权请求携带的 resource indicator（授权、换码和刷新均传递，Logto 场景通常与 OIDC_AUDIENCE 相同） | 可省略（默认取 OIDC_AUDIENCE） |
-| OIDC_SCOPES | 申请的 Scope | `openid profile` |
-| OIDC_ROLES_CLAIM | 角色 Claim 路径；Logto 需经 getCustomJwtClaims 将角色注入 Access Token（默认 roles 仅在 ID Token，见 DECISIONS.md D6） | `roles` |
+| OIDC_SCOPES | 申请的 Scope；默认含 `roles`，IDP 在 Access Token 注入角色声明 | `openid profile roles` |
+| OIDC_ROLES_CLAIM | 角色 Claim 路径；IDP 通过 scope 或 Custom JWT 将角色注入 Access Token | `roles` |
 | OIDC_ADMIN_ROLES | 管理员角色列表（逗号分隔）；管理员判定 = 已验证令牌角色（OIDC_ROLES_CLAIM）与该列表取交集，无独立 admin 声明 | 必填 |
 | OIDC_ALLOWED_ALGORITHMS | 允许的签名算法（逗号分隔）；Logto 默认 EC/ES384，实际以 Discovery 宣告为准 | `RS256,ES256,ES384` |
 | OIDC_CLOCK_TOLERANCE | 时钟误差（秒） | `60` |

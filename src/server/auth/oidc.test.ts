@@ -21,7 +21,7 @@ const cfg: AuthConfig = {
   clientSecret: CLIENT_SECRET,
   audience: AUDIENCE,
   resource: AUDIENCE,
-  scopes: "openid profile",
+  scopes: "openid profile roles",
   rolesClaim: "roles",
   adminRoles: ["admin"],
   allowedAlgorithms: ["RS256"],
@@ -115,7 +115,7 @@ describe("buildLogin", () => {
     const params = url.searchParams;
     expect(params.get("client_id")).toBe(CLIENT_ID);
     expect(params.get("response_type")).toBe("code");
-    expect(params.get("scope")).toBe("openid profile");
+    expect(params.get("scope")).toBe("openid profile roles");
     expect(params.get("redirect_uri")).toBe(`${cfg.siteUrl}/api/v1/auth/callback`);
     expect(params.get("code_challenge_method")).toBe("S256");
     expect(params.get("resource")).toBe(AUDIENCE);

@@ -48,6 +48,7 @@
 - 原因：官方文档确认（TECH-VERIFICATION 第 12 项）。
 - 用户确认：未经确认。
 - 范围：阶段 2 配置文档。
+- **更新（2026-12-03，实际测试已确认）**：部署用户的 IDP 支持通过授权 scope 申请角色——scope 含 `roles` 时 IDP 直接在 Access Token 注入角色声明，无需 Custom JWT。默认 scope 改为 `openid profile roles`（`src/server/auth/config.ts`）；OIDC_SCOPES 仍可覆盖。getCustomJwtClaims 保留为通用部署方案。
 
 ### D7 签名算法白名单默认值：RS256,ES256,ES384
 
