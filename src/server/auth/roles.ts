@@ -13,6 +13,20 @@ export function parseRoles(payload: Record<string, unknown>, claimPath: string):
   return [...roles];
 }
 
+/**
+ * 角色集合解析：roles claim 优先；为空时回退到 OAuth `scope` claim（空格分隔），
+ * 将其中已授权的 API 权限条目作为角色集合参与管理员交集判定。
+ * 背景：标准 Logto 的 API Resource Access Token 只含 scope（权限）不含 roles，
+ * 详见 docs/DECISIONS.md D6。
+ */
+export function resolveRoles(payload: Record<string, unknown>, claimPath: string): string[] {
+  const roles = parseRoles(payload, claimPath);
+  if (roles.length > 0) return roles;
+  const scope = payload.scope;
+  if (typeof scope !== "string") return [];
+  return [...new Set(scope.split(/\s+/).filter((entry) => entry.length > 0))];
+}
+
 function resolvePath(obj: unknown, segments: string[]): unknown[] {
   if (segments.length === 0) return [obj];
   if (obj === null || typeof obj !== "object") return [];

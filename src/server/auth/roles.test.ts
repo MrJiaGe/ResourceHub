@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isAdmin, parseRoles } from "./roles";
+import { isAdmin, parseRoles, resolveRoles } from "./roles";
 
 describe("parseRoles", () => {
   it("解析顶层 roles 数组", () => {
@@ -33,6 +33,29 @@ describe("parseRoles", () => {
 
   it("路径中对象缺失导致中途断裂时返回空数组", () => {
     expect(parseRoles({ resource_access: null }, "resource_access.app1.roles")).toEqual([]);
+  });
+});
+
+describe("resolveRoles", () => {
+  it("roles claim 存在时优先使用，不读取 scope", () => {
+    expect(resolveRoles({ roles: ["admin"], scope: "wdtn_admin" }, "roles")).toEqual(["admin"]);
+  });
+
+  it("roles claim 为空时回退解析 scope 权限条目", () => {
+    expect(resolveRoles({ scope: "openid profile wdtn_admin" }, "roles")).toEqual(
+      expect.arrayContaining(["openid", "profile", "wdtn_admin"]),
+    );
+    expect(resolveRoles({ scope: "openid wdtn_admin" }, "roles")).toContain("wdtn_admin");
+    expect(resolveRoles({ scope: "openid profile" }, "roles")).toEqual(["openid", "profile"]);
+  });
+
+  it("scope 非字符串或缺失时返回空数组（默认拒绝）", () => {
+    expect(resolveRoles({}, "roles")).toEqual([]);
+    expect(resolveRoles({ scope: ["wdtn_admin"] }, "roles")).toEqual([]);
+  });
+
+  it("scope 条目去重", () => {
+    expect(resolveRoles({ scope: "wdtn_admin  wdtn_admin" }, "roles")).toEqual(["wdtn_admin"]);
   });
 });
 

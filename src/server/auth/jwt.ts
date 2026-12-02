@@ -1,7 +1,7 @@
 // 验签使用独立 API Audience 和 RFC 9068 Access Token 类型。
 import { createRemoteJWKSet, jwtVerify, customFetch as joseCustomFetch, type JWTPayload } from "jose";
 import type { AuthConfig } from "./config";
-import { parseRoles } from "./roles";
+import { resolveRoles } from "./roles";
 
 export class TokenVerifyError extends Error {
   constructor(message: string, readonly code = "JWT_VERIFY_FAILED") {
@@ -59,7 +59,7 @@ export function createTokenVerifier(jwksUri: string, fetchImpl?: (url: string, o
       payload,
       subPair: `${cfg.issuer}|${payload.sub}`,
       kind: isClient ? "client" : "user",
-      roles: isClient ? [] : parseRoles(payload, cfg.rolesClaim),
+      roles: isClient ? [] : resolveRoles(payload, cfg.rolesClaim),
     };
   };
 }
