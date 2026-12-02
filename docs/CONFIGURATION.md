@@ -11,6 +11,9 @@
 | SITE_URL | 站点公开地址（用于生成下载链接与 OIDC 回调） | 必填 |
 | SITE_LOGO_URL | Logo 地址 | （空） |
 | DEFAULT_LOCALE | 默认语言 | zh-CN |
+
+站点展示信息（SITE_NAME/DESCRIPTION/LOGO_URL/DEFAULT_LOCALE）由前端经公开接口 `GET /api/v1/site` 消费；SITE_URL 用于生成回调与下载链接，不返回给前端。
+
 | OIDC_ISSUER | 可信 Issuer | 必填 |
 | OIDC_CLIENT_ID | OIDC 客户端 ID | 必填 |
 | OIDC_AUDIENCE | 资源 API Audience；使用 Logto 时为 API Resource 标识（不注册 Resource 会签发不透明令牌，平台拒绝，Fail closed） | 必填 |

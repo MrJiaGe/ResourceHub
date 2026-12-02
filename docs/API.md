@@ -14,6 +14,10 @@
 
 健康检查（含 D1 连通性）。响应：`{ "status": "ok" }`。
 
+### GET /api/v1/site
+
+站点公开配置（非敏感字段，供前端渲染）：`{ siteName, siteDescription, siteLogoUrl, defaultLocale }`。
+
 ### GET /api/v1/resources/{slug}
 
 公开资源详情数据（供 /f/{slug} 页面消费）：

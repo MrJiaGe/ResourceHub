@@ -34,6 +34,7 @@
 ```
 
 - 前后端同仓同 Worker：React（Vite 构建 → dist/client）由 Static Assets 提供；未命中资产的请求进入 Worker，API 路由处理，其余回落 SPA（ASSETS.fetch）。
+- 前端结构：手写极简路由（popstate + matchRoute，无路由库）、Site/Auth Context、文案集中 i18n 对象（预留多语言）、CSS 变量设计系统（浅/深主题）；不引入 UI 组件库/CSS 框架。
 - 不引入 KV / Durable Objects / Queues（需求第 2 节第 8 条）。
 
 ## 身份认证
