@@ -22,6 +22,7 @@ dist/
 
 # Trae 工作区内部文件
 .trae/
+.trae-html-share-packages/
 
 # 系统文件
 Thumbs.db
