@@ -10,6 +10,8 @@ export interface ResourceInput {
   /** 受限资源要求的角色集合；空数组 = 公开资源（全量替换语义） */
   permissions?: string[];
   published?: boolean;
+  /** 公开资源的 HTTP 缓存策略：public（默认）/ no-store / private-no-store（存量兼容，按禁缓存处理） */
+  cachePolicy?: string;
 }
 
 export interface ResourceRecord {

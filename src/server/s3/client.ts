@@ -112,11 +112,24 @@ export async function headObject(
   }
 }
 
-/** GetObject：返回完整 Response（含流式 body），供下载引擎透传；调用方负责状态码判断 */
+/** GetObject：返回完整 Response（含流式 body），供下载引擎透传；extraHeaders（如 Range/If-*）参与签名；调用方负责状态码判断 */
 export async function getObject(
   credentials: S3RequestCredentials,
   objectKey: string,
   fetchImpl: S3FetchLike = fetch,
+  extraHeaders?: Record<string, string>,
 ): Promise<Response> {
-  return signAndFetch(credentials, "GET", objectKey, fetchImpl);
+  const method = "GET";
+  const url = buildObjectUrl(credentials.endpoint, credentials.bucket, objectKey, credentials.pathStyle);
+  const signer = new AwsV4Signer({
+    method,
+    url: url.toString(),
+    headers: extraHeaders,
+    accessKeyId: credentials.accessKeyId,
+    secretAccessKey: credentials.secretAccessKey,
+    service: "s3",
+    region: credentials.region,
+  });
+  const signed = await signer.sign();
+  return fetchImpl(signed.url, { method: signed.method, headers: signed.headers, redirect: "manual", body: null });
 }

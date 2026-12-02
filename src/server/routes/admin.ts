@@ -182,6 +182,7 @@ adminRoute.post("/resources", async (c) => {
         sha256: body.sha256 as string | undefined,
         permissions: body.permissions as string[] | undefined,
         published: body.published as boolean | undefined,
+        cachePolicy: body.cachePolicy as string | undefined,
       },
     );
     return c.json({ resource: summary }, 201);
@@ -208,6 +209,7 @@ adminRoute.put("/resources/:id", async (c) => {
         versionLabel: body.versionLabel as string | undefined,
         sha256: body.sha256 as string | undefined,
         permissions: body.permissions as string[] | undefined,
+        cachePolicy: body.cachePolicy as string | undefined,
       },
     );
     return c.json({ resource: summary });

@@ -21,6 +21,8 @@ export interface Env {
   SESSION_SECRET?: string;
   // S3 凭据加密（阶段 3）
   ENCRYPTION_KEY?: string;
+  // 内部下载缓存 TTL（秒，阶段 5）
+  CACHE_TTL?: string;
   [key: string]: unknown;
 }
 

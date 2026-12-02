@@ -125,7 +125,7 @@ export async function publishResource(
   input: ResourceInput,
   fetchImpl?: typeof fetch,
 ): Promise<ResourceSummary> {
-  const { permissions } = validateResourceInput(input);
+  const { permissions, cachePolicy } = validateResourceInput(input);
   const credentials = await loadBackendCredentials(db, env, input.backendId);
   const meta = await headObject(credentials, input.objectKey, fetchImpl);
   if (!meta.ok) {
@@ -153,7 +153,7 @@ export async function publishResource(
         input.versionLabel ?? null,
         input.sha256 ?? null,
         input.published === false ? 0 : 1,
-        "private-no-store",
+        cachePolicy ?? "public",
         now,
         now,
       )
@@ -178,7 +178,7 @@ export async function updateResource(
   const existing = rowToRecord(
     (await db.prepare(SELECT_RESOURCE).bind(id).first<ResourceRow>()) ?? notFound(),
   );
-  const { permissions } = validateResourceInput(input);
+  const { permissions, cachePolicy } = validateResourceInput(input);
 
   const objectChanged = input.backendId !== existing.backendId || input.objectKey !== existing.objectKey;
   let fileSize = existing.fileSize;
@@ -197,7 +197,7 @@ export async function updateResource(
 
   await db
     .prepare(
-      "UPDATE resources SET slug = ?, display_name = ?, file_name = ?, file_size = ?, content_type = ?, description = ?, backend_id = ?, object_key = ?, object_version = ?, version_label = ?, sha256 = ?, updated_at = ? WHERE id = ?",
+      "UPDATE resources SET slug = ?, display_name = ?, file_name = ?, file_size = ?, content_type = ?, description = ?, backend_id = ?, object_key = ?, object_version = ?, version_label = ?, sha256 = ?, cache_policy = ?, updated_at = ? WHERE id = ?",
     )
     .bind(
       input.slug,
@@ -211,6 +211,7 @@ export async function updateResource(
       objectVersion,
       input.versionLabel ?? null,
       input.sha256 ?? null,
+      cachePolicy ?? existing.cachePolicy,
       new Date().toISOString(),
       id,
     )

@@ -14,7 +14,8 @@ export function validateResourceInput(input: {
   versionLabel?: string;
   sha256?: string;
   permissions?: unknown;
-}): { permissions: string[] } {
+  cachePolicy?: string;
+}): { permissions: string[]; cachePolicy: string | undefined } {
   if (!isValidSlug(input.slug)) {
     throw new ValidationError("slug 不合法（3-64 位小写字母/数字/连字符，首尾为字母或数字）");
   }
@@ -35,5 +36,12 @@ export function validateResourceInput(input: {
   if (!Array.isArray(permissions) || permissions.some((p) => typeof p !== "string" || p.trim().length === 0)) {
     throw new ValidationError("permissions 必须为非空字符串数组");
   }
-  return { permissions: (permissions as string[]).map((p) => p.trim()) };
+  if (
+    input.cachePolicy !== undefined &&
+    input.cachePolicy !== null &&
+    !["public", "no-store", "private-no-store"].includes(input.cachePolicy)
+  ) {
+    throw new ValidationError("cachePolicy 仅支持 public / no-store / private-no-store");
+  }
+  return { permissions: (permissions as string[]).map((p) => p.trim()), cachePolicy: input.cachePolicy ?? undefined };
 }
