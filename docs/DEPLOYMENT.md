@@ -1,0 +1,67 @@
+# 部署说明
+
+状态：初稿（阶段 0）。生产部署前需核实配额与流程是否变化。
+
+## 前置条件（硬性要求）
+
+1. **自定义域名**：Cache API 与路由 Fail mode 仅在自定义域名下有官方保证（见 TECH-VERIFICATION 第 1、8 项），生产环境必须绑定自定义域名。
+2. Cloudflare 账号（免费套餐即可）；Node.js 与 npm 本地环境。
+3. 禁止在源码与示例文件中包含真实密钥。
+
+## 首次部署步骤
+
+```bash
+npm install
+npm run build          # 类型检查 + 前端构建
+npx wrangler d1 create resourcehub
+# 将返回的 database_id 填入 wrangler.jsonc（本地开发可跳过此步）
+
+npx wrangler secret put ENCRYPTION_KEY   # 生成独立随机密钥（如 openssl rand -base64 32）
+npx wrangler secret put SESSION_SECRET   # 如架构需要
+npx wrangler secret put OIDC_CLIENT_SECRET # 仅机密客户端架构需要
+
+# 生产迁移（必须手动执行，不随部署自动进行，见 DECISIONS.md D8）
+npx wrangler d1 migrations apply resourcehub --remote
+
+npx wrangler deploy
+# 然后在 Cloudflare 控制台绑定自定义域名，并将路由 Fail mode 设为 fail closed
+```
+
+## 本地开发
+
+```bash
+npm install
+npx wrangler d1 migrations apply resourcehub --local   # 本地 D1
+cp .dev.vars.example .dev.vars                          # 填入本地敏感配置
+npm run dev        # 构建并启动 wrangler dev（http://localhost:8787）
+npm run test       # Vitest（workerd 内执行）
+npm run typecheck
+```
+
+本地 D1 与生产完全隔离（--local）；.dev.vars 不入库。
+
+## Workers Builds 自动部署
+
+- 在 Cloudflare 控制台连接 GitHub 仓库，Worker 名必须与 wrangler.jsonc `name`（resourcehub）一致，否则构建失败。
+- 免费额度：3,000 构建分钟/月、并发 1、单次构建 20 分钟上限。
+- 生产分支 main 自动部署；dev 分支生成预览 URL。
+- **自动部署不执行生产 D1 迁移**（D8）；发布涉及表结构变更时，部署者手动执行 `wrangler d1 migrations apply resourcehub --remote`。
+- 预览/开发分支环境不得连接生产数据库与生产密钥：生产 Secrets 仅绑定生产环境；D1 生产 ID 仅在部署者完成首次部署配置后生效。
+
+## OIDC 提供商配置（以 Logto 为例）
+
+1. 创建 API Resource（resource indicator），其标识即 OIDC_AUDIENCE；不注册则签发不透明令牌，平台将拒绝（Fail closed）。
+2. 配置 getCustomJwtClaims 向 Access Token 注入角色（默认 roles 仅在 ID Token，见 DECISIONS.md D6）。
+3. 回调地址：`https://<你的域名>/api/v1/auth/callback`。
+4. 签名算法默认 EC/ES384；OIDC_ALLOWED_ALGORITHMS 需包含实际算法。
+
+## 环境变量与 Secrets
+
+清单见 [CONFIGURATION.md](CONFIGURATION.md)。部署前 Worker 启动校验必需配置，缺失时相关功能拒绝服务并输出明确错误。
+
+## 额度与故障行为
+
+- Workers Free 100,000 请求/天，超额返回 Error 1027；建议路由 Fail mode = fail closed。
+- D1 Free 500 万 rows read / 10 万 rows written 每天，超额查询直接报错（Fail closed）。
+- 多线程下载按并发请求计额度；平台无法区分合法多线程与刷量（DECISIONS.md D9）。
+- 故障排查：`wrangler tail` 查看实时日志（observability 已开启）。
