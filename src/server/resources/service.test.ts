@@ -62,6 +62,38 @@ describe("publishResource", () => {
     expect(summary.fileName).toBe("launcher.zip");
     expect(summary.published).toBe(true);
     expect(summary.permissions).toEqual(["beta-tester"]);
+    expect(summary.allowedClientIds).toBeNull();
+  });
+
+  it("跨 appid 配置 round-trip：白名单、通配与未勾选", async () => {
+    const listed = await publishResource(env.DB, encEnv, { ...input, allowedClientIds: ["app-a", "app-b", "app-a"] }, headOk);
+    expect(listed.allowedClientIds).toEqual(["app-a", "app-b"]);
+    const wildcard = await publishResource(env.DB, encEnv, { ...input, slug: "launcher-wild", allowedClientIds: [] }, headOk);
+    expect(wildcard.allowedClientIds).toEqual([]);
+    const wildcardStar = await publishResource(env.DB, encEnv, { ...input, slug: "launcher-star", allowedClientIds: ["*"] }, headOk);
+    expect(wildcardStar.allowedClientIds).toEqual([]);
+    const unset = await publishResource(env.DB, encEnv, { ...input, slug: "launcher-null", allowedClientIds: null }, headOk);
+    expect(unset.allowedClientIds).toBeNull();
+    // 编辑回读：白名单改通配、通配改回白名单
+    const updated = await updateResource(
+      env.DB, encEnv, listed.id,
+      { ...input, allowedClientIds: [], revision: listed.revision }, headOk,
+    );
+    expect(updated.allowedClientIds).toEqual([]);
+    const reverted = await updateResource(
+      env.DB, encEnv, listed.id,
+      { ...input, allowedClientIds: ["app-c"], revision: updated.revision }, headOk,
+    );
+    expect(reverted.allowedClientIds).toEqual(["app-c"]);
+  });
+
+  it("跨 appid 非法输入拒绝：格式、多重通配、公开资源禁配", async () => {
+    await expect(publishResource(env.DB, encEnv, { ...input, allowedClientIds: ["ab"] }, headOk))
+      .rejects.toMatchObject({ name: "ValidationError" });
+    await expect(publishResource(env.DB, encEnv, { ...input, allowedClientIds: ["*", "app-a"] }, headOk))
+      .rejects.toMatchObject({ name: "ValidationError" });
+    await expect(publishResource(env.DB, encEnv, { ...input, permissions: [], allowedClientIds: ["app-a"] }, headOk))
+      .rejects.toMatchObject({ name: "ValidationError" });
   });
 
   it("slug 冲突返回冲突错误", async () => {

@@ -16,11 +16,12 @@ export async function getPublicResource(
   db: D1Database,
   slug: string,
   userResolver?: () => Promise<AuthUser | null>,
+  ownClientIdResolver?: () => string,
 ): Promise<PublicResourceResult> {
   const record = await getResourceBySlug(db, slug);
   if (!record?.published) return { status: "not_found" };
   const user = record.accessMode === "restricted" ? await userResolver?.() : null;
-  const access = resolveAccess(record, user);
+  const access = resolveAccess(record, user, user ? ownClientIdResolver?.() : undefined);
   if (access.kind === "public" || access.kind === "granted") {
     if (!parseObjectETag(record.objectVersion) || !(await isBackendEnabled(db, record.backendId))) return { status: "unavailable" };
     return {

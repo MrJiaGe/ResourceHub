@@ -245,6 +245,20 @@ body:has([data-theme="dark"]) {
   color: var(--text-muted);
 }
 
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+.checkbox-row input[type="checkbox"] {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--accent);
+}
+
 input[type="text"],
 input[type="url"],
 input[type="password"],

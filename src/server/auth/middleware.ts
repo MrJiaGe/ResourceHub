@@ -30,9 +30,12 @@ export function readBearerToken(request: Request): string | null {
 }
 
 function authenticatedIdentity(identity: VerifiedIdentity, cfg: AuthConfig): AuthUser {
+  // verifyAccessToken 已强制 client_id 为非空字符串（requiredClaims 校验）
+  const clientId = typeof identity.payload.client_id === "string" ? identity.payload.client_id : undefined;
   return {
     subPair: identity.subPair,
     kind: identity.kind,
+    clientId,
     roles: identity.roles,
     isAdmin: identity.kind === "user" && isAdmin(identity.roles, cfg.adminRoles),
   };

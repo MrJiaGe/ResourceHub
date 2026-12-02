@@ -17,7 +17,21 @@ Authorization: Bearer <ACCESS_TOKEN>
 通过你的 OIDC 身份提供商（如 Logto）签发的 Access Token：
 
 - 向 Logto 请求授权、换码和刷新时都携带同一个 **API Resource**。令牌必须包含 `exp`、`sub`、`client_id`，Audience 必须匹配部署配置的独立 API Resource。
-- 受限资源要求特定角色：角色由 IDP 管理员配置并注入 Access Token（如 Logto 的 getCustomJwtClaims）；任意匹配一个所需角色即可访问。
+- 受限资源要求特定角色：角色由 IDP 管理员配置并注入 Access Token（如 Logto 的 getCustomJwtClaims，或 Logto RBAC 下 API 权限经 scope 授予）；任意匹配一个所需角色即可访问。
+- **应用（appid）校验**：受限资源可由管理员配置"跨 appid 放行"（见下）。未配置时仅部署站点自身应用（`OIDC_CLIENT_ID`）签发的令牌可访问受限资源；第三方应用（如你的更新器 App）签发的令牌会被拒绝，除非该资源勾选了跨 appid 且你的应用 appid 在白名单内或资源配置为通配。
+
+### 跨 appid 放行（由资源管理员配置）
+
+受限资源可单独配置允许的签发应用（client_id）白名单：
+
+| 资源配置 | 允许访问的令牌 |
+|---|---|
+| 未勾选跨 appid（默认） | 仅平台自身应用的**用户令牌** |
+| 勾选且填写 appid 列表 | 列表内应用的**用户令牌** |
+| 勾选且填写 `*` 或留空 | 本身份服务签发的**任何应用**的用户令牌 |
+
+- 配置跨 appid 不免除角色要求：令牌仍须满足资源的角色配置（或为管理员）。
+- M2M 机器令牌（`client_credentials`）在任何配置下均被拒绝。
 
 ### M2M 令牌（机器对机器）
 

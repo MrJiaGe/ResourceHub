@@ -2,9 +2,32 @@
 import type { AccessDecision, ResourceSummary } from "./types";
 import type { AuthUser } from "../types";
 
+type AccessResource = Pick<ResourceSummary, "accessMode" | "permissions"> & {
+  /** 缺省（undefined）视为未勾选，与 null 同义 */
+  allowedClientIds?: string[] | null;
+};
+
+/**
+ * 跨 appid 校验：令牌签发应用是否被允许。
+ * ownClientId 为平台自身应用（OIDC_CLIENT_ID）；
+ * allowedClientIds 三态见 migrations/0005_cross_app_access.sql：null 仅本 app、[] 通配、数组白名单。
+ */
+export function clientAllowed(
+  clientId: string | undefined,
+  allowedClientIds: string[] | null,
+  ownClientId?: string,
+): boolean {
+  if (!clientId) return false;
+  if (ownClientId && clientId === ownClientId) return true;
+  if (!allowedClientIds) return false;
+  if (allowedClientIds.length === 0 || allowedClientIds.includes("*")) return true;
+  return allowedClientIds.includes(clientId);
+}
+
 export function resolveAccess(
-  resource: Pick<ResourceSummary, "accessMode" | "permissions">,
+  resource: AccessResource,
   user?: AuthUser | null,
+  ownClientId?: string,
 ): AccessDecision {
   if (resource.accessMode === "public" && resource.permissions.length === 0) {
     return { allowed: true, kind: "public" };
@@ -14,6 +37,9 @@ export function resolveAccess(
   }
   if (!user) return { allowed: false, kind: "unauthenticated" };
   if (user.kind !== "user") return { allowed: false, kind: "forbidden" };
+  if (!clientAllowed(user.clientId, resource.allowedClientIds ?? null, ownClientId)) {
+    return { allowed: false, kind: "forbidden" };
+  }
   if (user.isAdmin || resource.permissions.some((role) => user.roles.includes(role))) {
     return { allowed: true, kind: "granted" };
   }

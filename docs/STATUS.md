@@ -135,6 +135,7 @@
 2. **管理员判定：通过**。部署租户 IDP 采用 Logto RBAC 模型：API Resource 注册权限（`all`）→ 角色包含权限 → 用户分配角色，授权请求显式申请该权限后 Access Token 的 `scope` claim 含权限名。服务端角色解析为 `roles` claim 优先、`scope` claim 兜底（`resolveRoles`），与 `OIDC_ADMIN_ROLES` 交集判定管理员；浏览器实测 `/auth/me` 返回 `isAdmin: true`。标准 Logto 的 API Resource Access Token 不含 `roles` claim（实测确认），Custom JWT/getCustomJwtClaims 为可选替代方案。
 3. **真实 S3 端到端：通过**。ihep 测试桶（path-style）经管理后台配置（凭据 AES-256-GCM 加密入库），HeadBucket 连接测试 200；10MB 测试对象验证：公开全量下载 200（Content-Length/ETag 与源对象一致）、Range `bytes=0-1023` 返回 206 + 正确 Content-Range、HEAD 200、受限资源未登录 302 跳登录（`return_to` 保留目标）、管理员会话受限下载 200、不存在 slug 返回 404 JSON、详情 API 不泄露后端配置与 objectKey；Range 区间内容与直连 S3 同区间逐字节一致（sha256 相同）。
 4. **本地 D1 迁移运维发现**：`wrangler dev` 不自动应用 migration，本地库曾停留在 0003（缺 `resource_slugs` 表与 `revision` 列），发布资源时报 D1_TYPE_ERROR。已用 `wrangler d1 migrations apply resourcehub --local` 补齐 0004。部署生产时须记得执行 `wrangler d1 migrations apply`（DEPLOYMENT.md 已含）。
+5. **跨 appid 访问控制（2026-12-03 新增功能，实际测试已确认）**：受限资源可选配置 `allowedClientIds` 三态（null=仅本平台应用 / []=通配 / appid 白名单），与角色校验双重条件，M2M 恒拒（DECISIONS.md D11）。172 项单测通过；本地 dev 实测：白名单/通配 UI 保存与回填、列表展示、本平台应用会话下载 200、未登录 fail closed（302/401）、admin 路由字段提取缺陷（PUT 遗漏 allowedClientIds）已修复。
 
 ## 待办：Logto 配置清单（真实联调前置，由用户在 IDP 操作）
 

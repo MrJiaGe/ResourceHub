@@ -1,5 +1,6 @@
 // 访问控制完成后才检查内部缓存，回源使用同次发布记录中的对象版本。
 import { authenticateRequest, readBearerToken } from "../auth/middleware";
+import { getAuthConfig } from "../auth/config";
 import { getBackendRecord, getS3Credentials, NotFoundError } from "../s3/service";
 import { getObject, headObject, parseObjectETag } from "../s3/client";
 import { getResourceBySlug } from "../resources/service";
@@ -48,7 +49,9 @@ export async function handleDownload(
   if (!record?.published) return jsonError(404, "not_found", "资源不存在");
 
   const user = record.accessMode === "restricted" ? await authenticateRequest(env, request) : null;
-  const access = resolveAccess(record, user);
+  // 跨 appid 校验需要本平台应用标识；authenticateRequest 成功即 OIDC 配置已验证
+  const ownClientId = user ? getAuthConfig(env).clientId : undefined;
+  const access = resolveAccess(record, user, ownClientId);
   if (!access.allowed) {
     if (access.kind === "forbidden") return jsonError(403, "forbidden", "无权访问该资源");
     if (readBearerToken(request) !== null || request.headers.has("Authorization")) {

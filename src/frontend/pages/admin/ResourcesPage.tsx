@@ -29,6 +29,7 @@ interface ResourceSummary {
   published: boolean;
   cachePolicy: string;
   permissions: string[];
+  allowedClientIds: string[] | null;
   accessMode: AccessMode;
   revision: number;
   updatedAt: string;
@@ -54,6 +55,10 @@ interface ResourceForm {
   sha256: string;
   /** 角色列表（表单形态：每行一个角色） */
   rolesText: string;
+  /** 跨 appid 放行勾选；勾选后按 clientIdsText 白名单（空或 * 为通配）放行其他应用令牌 */
+  crossApp: boolean;
+  /** 跨 appid 白名单（表单形态：每行一个 appid，可填 *） */
+  clientIdsText: string;
   accessMode: AccessMode;
   cachePolicy: string;
   published: boolean;
@@ -71,6 +76,8 @@ const emptyForm: ResourceForm = {
   versionLabel: "",
   sha256: "",
   rolesText: "",
+  crossApp: false,
+  clientIdsText: "",
   accessMode: "public",
   cachePolicy: "public",
   published: true,
@@ -148,6 +155,12 @@ function ResourcesPageInner() {
     if (form.accessMode === "restricted" && parseRoleLines(form.rolesText).length === 0) {
       return "受限资源至少需要一个访问角色";
     }
+    if (form.crossApp && form.accessMode === "restricted") {
+      const ids = parseRoleLines(form.clientIdsText);
+      const wildcardCount = ids.filter((id) => id === "*").length;
+      if (wildcardCount > 1 || (wildcardCount === 1 && ids.length > 1)) return t.admin.crossAppInvalid;
+      if (wildcardCount === 0 && ids.some((id) => !/^[\w-]{3,64}$/.test(id))) return t.admin.crossAppInvalid;
+    }
     return null;
   };
 
@@ -165,6 +178,11 @@ function ResourcesPageInner() {
     try {
       // permissions 始终显式提交：公开模式为 []，受限模式为逐行解析后的角色
       const permissions = form.accessMode === "restricted" ? parseRoleLines(form.rolesText) : [];
+      // 跨 appid：未勾选提交 null（仅本平台应用）；勾选时含 * 或留空提交 []（通配），否则为白名单
+      const crossAppIds = parseRoleLines(form.clientIdsText);
+      const allowedClientIds = !form.crossApp || form.accessMode !== "restricted"
+        ? null
+        : crossAppIds.includes("*") || crossAppIds.length === 0 ? [] : crossAppIds;
       const body: Record<string, unknown> = {
         slug: form.slug.trim(),
         displayName: form.displayName.trim(),
@@ -175,6 +193,7 @@ function ResourcesPageInner() {
         versionLabel: form.versionLabel.trim() || undefined,
         sha256: form.sha256.trim() || undefined,
         permissions,
+        allowedClientIds,
         cachePolicy: form.cachePolicy,
       };
       if (!isCreate && form.revision !== undefined) body.revision = form.revision;
@@ -309,14 +328,36 @@ function ResourcesPageInner() {
             </Field>
           </div>
           {editing.form.accessMode === "restricted" ? (
-            <Field label={t.admin.permissions} hint={t.admin.permissionsHint}>
-              <textarea
-                rows={4}
-                placeholder={"role-a\nrole-b"}
-                value={editing.form.rolesText}
-                onChange={(e) => patchForm({ rolesText: e.target.value })}
-              />
-            </Field>
+            <>
+              <Field label={t.admin.permissions} hint={t.admin.permissionsHint}>
+                <textarea
+                  rows={4}
+                  placeholder={"role-a\nrole-b"}
+                  value={editing.form.rolesText}
+                  onChange={(e) => patchForm({ rolesText: e.target.value })}
+                />
+              </Field>
+              <Field label={t.admin.crossApp} hint={t.admin.crossAppHint}>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={editing.form.crossApp}
+                    onChange={(e) => patchForm({ crossApp: e.target.checked })}
+                  />
+                  <span>{t.admin.crossApp}</span>
+                </label>
+              </Field>
+              {editing.form.crossApp ? (
+                <Field label={`${t.admin.crossApp} - appid 列表`} hint={t.admin.crossAppWildcardHint}>
+                  <textarea
+                    rows={3}
+                    placeholder={"app-a\napp-b\n*"}
+                    value={editing.form.clientIdsText}
+                    onChange={(e) => patchForm({ clientIdsText: e.target.value })}
+                  />
+                </Field>
+              ) : null}
+            </>
           ) : null}
           <Field label={t.admin.description}>
             <textarea value={editing.form.description} onChange={(e) => patchForm({ description: e.target.value })} />
@@ -380,6 +421,14 @@ function ResourcesPageInner() {
                           ? item.permissions.join("、")
                           : t.admin.restrictedNoRoles
                         : t.resource.publicBadge}
+                      {item.accessMode === "restricted" && item.allowedClientIds !== null ? (
+                        <>
+                          <br />
+                          {item.allowedClientIds.length === 0
+                            ? `${t.admin.crossAppPrefix}: ${t.admin.crossAppWildcardLabel}`
+                            : `${t.admin.crossAppPrefix}: ${item.allowedClientIds.join("、")}`}
+                        </>
+                      ) : null}
                     </td>
                     <td>{formatDate(item.updatedAt)}</td>
                     <td>
@@ -402,6 +451,10 @@ function ResourcesPageInner() {
                                 versionLabel: item.versionLabel ?? "",
                                 sha256: item.sha256 ?? "",
                                 rolesText: joinRoleLines(item.permissions),
+                                crossApp: item.allowedClientIds !== null,
+                                clientIdsText: item.allowedClientIds !== null && item.allowedClientIds.length > 0
+                                  ? joinRoleLines(item.allowedClientIds)
+                                  : item.allowedClientIds !== null ? "*" : "",
                                 accessMode: item.accessMode === "restricted" || item.permissions.length > 0
                                   ? "restricted"
                                   : "public",

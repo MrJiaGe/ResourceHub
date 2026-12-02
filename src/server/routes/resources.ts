@@ -17,7 +17,10 @@ publicResourceRoute.use("*", async (c, next) => {
 
 publicResourceRoute.get("/:slug", async (c) => {
   const result = await getPublicResource(c.env.DB, c.req.param("slug"),
-    () => authenticateRequest(c.env, c.req.raw)).catch((error: unknown) => {
+    () => authenticateRequest(c.env, c.req.raw),
+    // authenticateRequest 成功时配置已验证；详情接口的跨 appid 判定需要本平台应用标识
+    () => getAuthConfig(c.env).clientId,
+  ).catch((error: unknown) => {
     if (!(error instanceof ConfigError)) console.error("resource detail error:", error);
     return { status: "unavailable" } as const;
   });
@@ -39,7 +42,7 @@ publicResourceRoute.post("/:slug/download", requireBearer(), async (c) => {
   if (!record?.published) {
     return c.json({ error: { code: "not_found", message: "资源不存在" } }, 404);
   }
-  const access = resolveAccess(record, c.get("user"));
+  const access = resolveAccess(record, c.get("user"), getAuthConfig(c.env).clientId);
   if (!access.allowed) {
     return c.json({ error: { code: "forbidden", message: "无权访问该资源" } }, 403);
   }

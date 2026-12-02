@@ -22,6 +22,7 @@ interface ResourceRow {
   published_at: string | null;
   access_mode: AccessMode;
   permissions_json: string;
+  allowed_client_ids_json: string;
   cache_policy: string;
   revision: number;
   created_at: string;
@@ -50,11 +51,20 @@ function rowToSummary(row: ResourceRow): ResourceSummary {
     publishedAt: row.published_at,
     accessMode: row.access_mode,
     permissions,
+    allowedClientIds: parseAllowedClientIds(row.allowed_client_ids_json),
     cachePolicy: row.cache_policy,
     revision: row.revision,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+/** 解析跨 appid 白名单三态存储：JSON null / 字符串数组；任何其他形态视为数据损坏拒绝 */
+function parseAllowedClientIds(blob: string): string[] | null {
+  const parsed: unknown = JSON.parse(blob);
+  if (parsed === null) return null;
+  if (Array.isArray(parsed) && parsed.every((id) => typeof id === "string")) return parsed;
+  throw new Error("资源跨 appid 配置数据无效");
 }
 
 /** 读取启用的后端并为本次发布或更新采集对象元数据。 */
@@ -88,7 +98,7 @@ export async function publishResource(
   input: ResourceInput,
   fetchImpl?: typeof fetch,
 ): Promise<ResourceSummary> {
-  const { permissions, accessMode, cachePolicy } = validateResourceInput(input);
+  const { permissions, accessMode, cachePolicy, allowedClientIds } = validateResourceInput(input);
   const object = await readObject(db, env, input.backendId, input.objectKey, fetchImpl);
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
@@ -99,16 +109,16 @@ export async function publishResource(
       db.prepare(`INSERT INTO resources (
         id, slug, display_name, file_name, file_size, content_type, description, backend_id,
         object_key, object_version, version_label, sha256, published, published_at,
-        access_mode, permissions_json, cache_policy, created_at, updated_at
+        access_mode, permissions_json, allowed_client_ids_json, cache_policy, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?,
         (SELECT id FROM s3_backends WHERE id = ? AND enabled = 1 AND revision = ?),
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .bind(
           id, input.slug, input.displayName.trim(), input.fileName?.trim() ?? `${input.slug}.download`,
           object.fileSize, object.contentType, input.description ?? "", input.backendId, object.backendRevision,
           input.objectKey, object.objectVersion, input.versionLabel ?? null, input.sha256?.toLowerCase() ?? null,
           published ? 1 : 0, published ? now : null, accessMode, JSON.stringify(permissions),
-          cachePolicy ?? "public", now, now,
+          JSON.stringify(allowedClientIds ?? null), cachePolicy ?? "public", now, now,
         ),
     ]);
   } catch (e) {
@@ -128,7 +138,7 @@ export async function updateResource(
   input: ResourceInput,
   fetchImpl?: typeof fetch,
 ): Promise<ResourceSummary> {
-  const { permissions, accessMode, cachePolicy } = validateResourceInput(input);
+  const { permissions, accessMode, cachePolicy, allowedClientIds } = validateResourceInput(input);
   const existing = await getResourceSummary(db, id);
   if (existing.slug !== input.slug) throw new ConflictError("永久链接的 slug 创建后不可修改");
   if (input.revision !== undefined && input.revision !== existing.revision) {
@@ -141,13 +151,14 @@ export async function updateResource(
   const result = await db.prepare(`UPDATE resources SET
     display_name = ?, file_name = ?, file_size = ?, content_type = ?, description = ?, backend_id = ?,
     object_key = ?, object_version = ?, version_label = ?, sha256 = ?, access_mode = ?, permissions_json = ?,
-    cache_policy = ?, updated_at = ?, revision = revision + 1
+    allowed_client_ids_json = ?, cache_policy = ?, updated_at = ?, revision = revision + 1
     WHERE id = ? AND revision = ?
     AND EXISTS (SELECT 1 FROM s3_backends WHERE id = ? AND enabled = 1 AND revision = ?)`)
     .bind(
       input.displayName.trim(), input.fileName?.trim() ?? existing.fileName, object.fileSize, object.contentType,
       input.description ?? "", input.backendId, input.objectKey, object.objectVersion, input.versionLabel ?? null,
-      sha256, accessMode, JSON.stringify(permissions), cachePolicy ?? existing.cachePolicy, new Date().toISOString(),
+      sha256, accessMode, JSON.stringify(permissions), JSON.stringify(allowedClientIds ?? null),
+      cachePolicy ?? existing.cachePolicy, new Date().toISOString(),
       id, existing.revision, input.backendId, object.backendRevision,
     ).run();
   if (result.meta.changes !== 1) throw new ConflictError("资源或存储后端已变更，请重新加载");

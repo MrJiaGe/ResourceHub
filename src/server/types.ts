@@ -32,6 +32,8 @@ export interface AuthUser {
   /** 用户唯一身份：issuer|subject */
   subPair: string;
   kind: "user" | "client";
+  /** 令牌签发应用（JWT client_id claim）；跨 appid 校验依据 */
+  clientId?: string;
   /** 从可信令牌解析出的角色 */
   roles: string[];
   /** 是否管理员（OIDC_ADMIN_ROLES 匹配） */

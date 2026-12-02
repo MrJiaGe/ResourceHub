@@ -15,6 +15,7 @@ export function validateResourceInput(input: Omit<ResourceInput, "permissions"> 
   permissions: string[];
   accessMode: AccessMode;
   cachePolicy: string | undefined;
+  allowedClientIds: string[] | null;
 } {
   if (!isValidSlug(input.slug)) throw new ValidationError("slug 不合法（3-64 位小写字母/数字/连字符，首尾为字母或数字）");
   requiredText(input.displayName, "displayName");
@@ -48,5 +49,26 @@ export function validateResourceInput(input: Omit<ResourceInput, "permissions"> 
     throw new ValidationError("cachePolicy 仅支持 public / no-store / private-no-store");
   }
   const permissions = [...new Set<string>(input.permissions)];
-  return { permissions, accessMode: permissions.length === 0 ? "public" : "restricted", cachePolicy: input.cachePolicy ?? undefined };
+
+  // 跨 appid 白名单：null = 未勾选（仅本平台应用）；[] = 通配；非空数组 = 白名单（"*" 规范化为通配）
+  let allowedClientIds: string[] | null = null;
+  if (input.allowedClientIds != null) {
+    if (!Array.isArray(input.allowedClientIds)) throw new ValidationError("allowedClientIds 必须为字符串数组或 null");
+    const entries = input.allowedClientIds.map((id) => (typeof id === "string" ? id.trim() : ""));
+    if (entries.some((id) => !id)) throw new ValidationError("跨 appid 白名单每项须为非空 appid");
+    const wildcardCount = entries.filter((id) => id === "*").length;
+    if (wildcardCount > 1 || (wildcardCount === 1 && entries.length > 1)) {
+      throw new ValidationError("* 通配符只能单独填写");
+    }
+    if (wildcardCount === 0 && entries.some((id) => !/^[\w-]{3,64}$/.test(id))) {
+      throw new ValidationError("appid 需为 3-64 位字母、数字、下划线或连字符，或填 * 表示通配");
+    }
+    allowedClientIds = wildcardCount === 1 || entries.length === 0 ? [] : [...new Set(entries)];
+  }
+
+  const accessMode: AccessMode = permissions.length === 0 ? "public" : "restricted";
+  if (accessMode === "public" && allowedClientIds !== null) {
+    throw new ValidationError("公开资源不支持跨 appid 配置");
+  }
+  return { permissions, accessMode, cachePolicy: input.cachePolicy ?? undefined, allowedClientIds };
 }
