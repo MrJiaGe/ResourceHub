@@ -5,13 +5,15 @@
 - 资源权限、对象和发布状态改用原子记录。新增 D1 升级迁移、后端引用约束、永久 Slug 注册及发布版本约束。
 - Worker 优先处理 `/api/*` 和 `/d/*`。下载统一禁止下游缓存，内部写缓存与客户端流式传输并行。上架和编辑时刷新对象元数据。
 - 浏览器换码和刷新显式传递 API Resource，回调在建会话前校验 Access Token。退出通过同源 POST 撤销本地会话。管理写入口校验来源，程序化验签区分用户与机器。
-- 历史故障见下文。本轮仍须使用真实 Logto 和 S3 验证登录、刷新、下载、断点续传和部署环境资源限制。
+- 实际测试已确认：前端与 Worker TypeScript 检查、Vite 构建通过。隔离 workerd 回归共 19 个文件、152 项通过，包含历史角色迁移、缓存前鉴权、首块流式传输及模拟 OIDC/S3 的发布和受限下载联合流程。
+- 本地 Wrangler HTTP 已应用全部 4 个临时 D1 迁移。不存在的 `/d/*` 路径普通 GET、浏览器导航 GET 及 HEAD 均返回 JSON 类型的 404，带 `private, no-store`，HEAD 无响应体。`/f/*` 保持 SPA 回落，`/api/v1/site` 返回 JSON。
+- 历史故障见下文。真实 Logto 登录与刷新、真实 S3 下载和断点续传、部署环境大文件及 Workers Free CPU 仍待验证。
 
-更新时间：2026-12-02。本文件为启动报告的持久化载体，随开发持续更新。
+更新时间：2026-12-03。本文件为启动报告的持久化载体，随开发持续更新。
 
 ## 当前阶段
 
-阶段 0~6 已完成；**阶段 7（程序化 API 收尾、异常处理和配置优化）代码完成，模拟测试 139 例全部通过，浏览器冒烟通过（CSP 下渲染正常）**。
+阶段 0~7 已完成。阶段 8 审查修复已通过隔离回归和本地 Wrangler 路由验证，真实服务联调与部署环境验证待完成。
 
 ## 已完成
 
@@ -124,7 +126,7 @@
 
 ## 已知缺陷
 
-1. **已修复（待回归确认）**：`wrangler.jsonc` 缺少 `assets.run_worker_first`，导致带 `Sec-Fetch-Mode: navigate` 的浏览器导航请求访问 `/api/*` 时被静态资源 SPA 回落截获（返回 index.html），Worker 路由不执行——登录跳转在真实浏览器中显示 SPA 404 页。已在 assets 配置加 `run_worker_first: ["/api/*"]` 修复，curl 带 navigate 头复验 302 正常（实际测试已确认）。生产部署同样需要该配置。
+1. **已修复且本地复验通过**：浏览器导航曾触发 SPA 回落并截获 Worker 路由。`wrangler.jsonc` 已将 `/api/*` 和 `/d/*` 配置为 Worker 优先。生产部署使用相同配置。
 2. **历史记录（已修换码/刷新资源参数，真实租户待复验）**：真实 Logto 登录回调 `/auth/callback` 已返回 302（回调处理成功），但随后的 `/auth/me` 会话验证报 `TokenVerifyError: 令牌验证失败（JWT_VERIFY_FAILED）`，位于 `jwt.ts:47 verifyAccessToken`（经 `middleware.ts:63 sessionAuthUser`）。怀疑方向：a) Logto 签发不透明令牌（API Resource 未注册/未匹配，需核对 Logto Console 的 API 资源标识与 getCustomJwtClaims 配置）；b) 令牌 aud 与 OIDC_AUDIENCE 不匹配；c) 算法/JWKS 问题。已在 wrangler dev 日志中复现，可稳定调查。
 
 ## 待办：Logto 配置清单（真实联调前置，由用户在 IDP 操作）
@@ -142,6 +144,6 @@
 
 ## 需要用户决定的事项
 
-1. **阶段 8 进行中（尚未完成）**。已完成：`.dev.vars` 真实联调配置（S3 凭据不入文件）、wrangler dev 启动、`GET /api/v1/site` 与 404 JSON 冒烟通过、Logto discovery 连通性确认（HTTP 200）、登录 302 跳转验证通过；发现并修复 `run_worker_first` 缺陷。剩余：TokenVerifyError 排查（见已知缺陷 2）→ 浏览器登录闭环 → 管理后台配置 S3 后端 → 真实 S3 下载/Range 端到端 → 安全审计与测试补全 → Free 10ms CPU 实测（需部署测试环境）。
+1. **阶段 8 真实联调待完成**。使用真实 Logto 复验浏览器登录与刷新，配置测试 S3 后端并验证下载、改权和 Range，最后在测试部署中测量大文件传输与 Workers Free CPU。
 2. **13 项未确认需求**剩余 10 项逐项确认或调整（DECISIONS.md 待确认表）。
 3. 是否推送远程仓库（当前仅本地提交，推送由用户执行或明确授权）。
