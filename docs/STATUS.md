@@ -118,11 +118,10 @@
 
 | 项 | 阶段 |
 |---|---|
-| Free 10ms CPU 下完整下载链路实测 | 阶段 8 |
-| 真实 S3 后端流式/Range/断点续传端到端 | 阶段 5/8（已写缓存集成模拟测试） |
-| 真实 Logto 租户全流程（登录/令牌/Discovery/算法） | 阶段 2+ |
-| Cache API per-PoP 行为与 workers.dev 域名下是否生效（生产须自定义域名） | 阶段 8 |
-| jose JWKS 轮换与 aws4fetch 第三方 S3 互操作 | 阶段 2/5/8 |
+| Free 10ms CPU 下完整下载链路实测 | 阶段 8（需测试部署） |
+| Cache API per-PoP 行为与 workers.dev 域名下是否生效（生产须自定义域名） | 阶段 8（需测试部署） |
+| 真实 Logto 全流程（登录/管理员判定）与真实 S3 下载/Range/受限访问 | ✅ 已验证（2026-12-03，见"当前真实联调状态"） |
+| jose JWKS 轮换 | 阶段 8 安全审计复核 |
 
 ## 已知缺陷
 
@@ -130,18 +129,19 @@
 2. **已修复且真实租户复验通过（2026-12-03）**：历史 `TokenVerifyError`（回调 302 后 `/auth/me` 401）根因为换码/刷新未显式传递 API Resource，Logto 对未声明 resource 的换码请求签发不透明令牌。已在回调建会话前校验 Access Token、换码与刷新显式传 `resource` 修复；真实 Logto 浏览器登录闭环复验通过（`/auth/callback` 302 → `/auth/me` 200，subject 正常）。
 3. **测试环境隔离（已修复）**：`@cloudflare/vitest-plugin` 会无条件加载根目录 `.dev.vars`，导致真实联调配置泄漏进测试环境，fail closed 用例（`/login` 503、登出本地重定向）失败。已在 `vitest.config.ts` 用测试绑定（优先级最高）固定 `OIDC_ISSUER` 为空，测试结果与 `.dev.vars` 是否存在无关。152 项测试全部通过。
 
-## 当前真实联调状态（2026-12-03，浏览器实测已确认）
+## 当前真实联调状态（2026-12-03，实际测试已确认）
 
-1. 真实 Logto 登录闭环：通过（登录 → Logto 认证 → 回调建会话 → `/auth/me` 200）。
-2. 管理员判定：JWT 中 `roles` 声明当前为空（`isAdmin: false`），前端 `/admin` 与管理 API（403 forbidden）双重拦截正常。剩余动作：在 Logto Console 配置 getCustomJwtClaims 向 Access Token 注入 `roles`（用户角色需含 `wdtn_admin`，`OIDC_ADMIN_ROLES` 已同步改为 `wdtn_admin`），配置后复验 `isAdmin: true`。
-3. S3 后端配置与真实下载/Range 端到端：待管理员会话建立后执行。
+1. **真实 Logto 登录闭环：通过**。登录 → Logto 认证 → 回调建会话 → `/auth/me` 200，subject 正常。
+2. **管理员判定：通过**。部署租户 IDP 采用 Logto RBAC 模型：API Resource 注册权限（`all`）→ 角色包含权限 → 用户分配角色，授权请求显式申请该权限后 Access Token 的 `scope` claim 含权限名。服务端角色解析为 `roles` claim 优先、`scope` claim 兜底（`resolveRoles`），与 `OIDC_ADMIN_ROLES` 交集判定管理员；浏览器实测 `/auth/me` 返回 `isAdmin: true`。标准 Logto 的 API Resource Access Token 不含 `roles` claim（实测确认），Custom JWT/getCustomJwtClaims 为可选替代方案。
+3. **真实 S3 端到端：通过**。ihep 测试桶（path-style）经管理后台配置（凭据 AES-256-GCM 加密入库），HeadBucket 连接测试 200；10MB 测试对象验证：公开全量下载 200（Content-Length/ETag 与源对象一致）、Range `bytes=0-1023` 返回 206 + 正确 Content-Range、HEAD 200、受限资源未登录 302 跳登录（`return_to` 保留目标）、管理员会话受限下载 200、不存在 slug 返回 404 JSON、详情 API 不泄露后端配置与 objectKey；Range 区间内容与直连 S3 同区间逐字节一致（sha256 相同）。
+4. **本地 D1 迁移运维发现**：`wrangler dev` 不自动应用 migration，本地库曾停留在 0003（缺 `resource_slugs` 表与 `revision` 列），发布资源时报 D1_TYPE_ERROR。已用 `wrangler d1 migrations apply resourcehub --local` 补齐 0004。部署生产时须记得执行 `wrangler d1 migrations apply`（DEPLOYMENT.md 已含）。
 
 ## 待办：Logto 配置清单（真实联调前置，由用户在 IDP 操作）
 
-1. 创建 Traditional Web 应用（机密客户端）：Redirect URI `http://localhost:8787/api/v1/auth/callback`；Post-logout URI `http://localhost:8787/`。
-2. 创建 API Resource，其标识填入 `OIDC_AUDIENCE`（不注册则签发不透明令牌，平台拒绝）。
-3. 配置 getCustomJwtClaims 向 Access Token 注入 `roles`（管理员用户需含 `OIDC_ADMIN_ROLES` 中角色，如 admin）。
-4. 将 `SITE_URL / OIDC_ISSUER / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET / OIDC_AUDIENCE / OIDC_ADMIN_ROLES / SESSION_SECRET` 填入本地 `.dev.vars`（参照 .dev.vars.example）。
+1. 创建 Traditional Web 应用（机密客户端）：Redirect URI `http://localhost:8787/api/v1/auth/callback`；Post-logout URI `http://localhost:8787/`。✅ 已完成
+2. 创建 API Resource，其标识填入 `OIDC_AUDIENCE`（不注册则签发不透明令牌，平台拒绝）。✅ 已完成
+3. RBAC：在 API Resource 下注册管理员权限（本部署为 `all`），将权限加入管理员角色并分配给用户；授权 scope 须包含该权限名（`OIDC_SCOPES`）。✅ 已完成
+4. 将 `SITE_URL / OIDC_ISSUER / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET / OIDC_AUDIENCE / OIDC_ADMIN_ROLES / SESSION_SECRET` 填入本地 `.dev.vars`（参照 .dev.vars.example）。✅ 已完成
 
 ## 待办：S3 测试桶清单（真实联调前置，由用户提供）
 
@@ -151,6 +151,7 @@
 
 ## 需要用户决定的事项
 
-1. **阶段 8 真实联调待完成**。登录闭环已验证通过；剩余：Logto getCustomJwtClaims 注入 `roles` 并复验管理员判定 → 配置测试 S3 后端并验证下载、改权和 Range → 安全审计与测试补全 → 测试部署中测量大文件传输与 Workers Free CPU。
+1. **阶段 8 剩余（代码与真实联调已完成）**：安全审计（security review）→ 自动化测试补全 → 测试部署中测量大文件传输与 Workers Free 10ms CPU（需换正式 App Secret）。
 2. **13 项未确认需求**剩余 10 项逐项确认或调整（DECISIONS.md 待确认表）。
 3. 是否推送远程仓库（当前仅本地提交，推送由用户执行或明确授权）。
+4. 最新提交 `54b3362` 的提交信息开头含一个不可见 BOM 字符（工具写入问题，内容正确）；如需修正需 amend 提交历史，由用户决定。
