@@ -42,6 +42,7 @@
 - API：jose + createRemoteJWKSet 边缘验签，校验算法白名单/Issuer/Audience/有效期/Subject/角色声明/nbf；不透明令牌不支持（不透明则拒绝，Fail closed）。
 - Logto 约束（D5/D6）：授权请求携带 API Resource 才得到 JWT；角色经 getCustomJwtClaims 注入 Access Token。
 - 用户唯一身份：issuer + subject（idp_sub_pair）。
+- **管理员判定**：与普通角色同一机制——从已验证令牌的角色声明（OIDC_ROLES_CLAIM）解析出的角色，与部署环境变量 `OIDC_ADMIN_ROLES`（逗号分隔，可配置多个）取交集即视为管理员；不存在独立的 admin 声明或硬编码角色名。`AuthUser.isAdmin` 为服务端派生字段，不来自令牌直接读取。
 
 ## 下载流水线（对应需求第 14 节，顺序不可变）
 

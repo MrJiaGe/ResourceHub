@@ -20,6 +20,7 @@
 - 公开路由 `GET /api/v1/resources/{slug}`（详情）与 `POST /api/v1/resources/{slug}/download`（程序化下载 API，Bearer）。
 - 下载引擎 `src/server/download/engine.ts` + 永久下载路由 `GET|HEAD /d/{slug}`：严格流水线（资源 → 后端 → 鉴权 → 权限 → SigV4 → 流式透传）；响应头白名单（无 x-amz-* 泄露）、Content-Disposition（RFC 5987）、`Cache-Control: private, no-store`（阶段 5 引入缓存前统一禁缓存）。
 - 测试（workerd 模拟环境，累计 112 个全部通过）：校验 8、权限判定 6、资源服务 10、下载引擎 7（头过滤/泄露检查/防枚举/停用后端/HEAD/上游失败通用错误/URL 编码）、路由 7（公开详情无身份可访问/受限 503 fail closed/404 语义/管理接口 fail closed）。
+- 设计备注（用户确认）：管理员判定使用 roles 机制——已验证令牌角色与 `OIDC_ADMIN_ROLES` 环境变量（逗号分隔）取交集，`isAdmin` 为服务端派生字段；代码核查确认无其他判定路径，机制说明已写入 ARCHITECTURE/CONFIGURATION/DECISIONS。
 
 ### 阶段 3（2026-12-02）
 

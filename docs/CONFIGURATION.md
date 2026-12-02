@@ -17,7 +17,7 @@
 | OIDC_RESOURCE | 授权请求携带的 resource indicator（Logto 场景通常与 OIDC_AUDIENCE 相同） | 可省略（默认取 OIDC_AUDIENCE） |
 | OIDC_SCOPES | 申请的 Scope | `openid profile` |
 | OIDC_ROLES_CLAIM | 角色 Claim 路径；Logto 需经 getCustomJwtClaims 将角色注入 Access Token（默认 roles 仅在 ID Token，见 DECISIONS.md D6） | `roles` |
-| OIDC_ADMIN_ROLES | 管理员角色列表（逗号分隔） | 必填 |
+| OIDC_ADMIN_ROLES | 管理员角色列表（逗号分隔）；管理员判定 = 已验证令牌角色（OIDC_ROLES_CLAIM）与该列表取交集，无独立 admin 声明 | 必填 |
 | OIDC_ALLOWED_ALGORITHMS | 允许的签名算法（逗号分隔）；Logto 默认 EC/ES384，实际以 Discovery 宣告为准 | `RS256,ES256,ES384` |
 | OIDC_CLOCK_TOLERANCE | 时钟误差（秒） | `60` |
 | SESSION_TTL | 会话有效期（秒） | `86400` |
