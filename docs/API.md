@@ -7,6 +7,9 @@
 - JSON 响应；错误统一结构：`{ "error": { "code": "...", "message": "..." } }`。
 - 浏览器认证：HttpOnly Secure 会话 Cookie；程序化认证：`Authorization: Bearer <access_token>`。
 - 所有鉴权在服务端执行；失败返回对应 HTTP 状态码（401/403/404/503），不返回 HTML。
+- 未匹配的 `/api/*` 路径一律返回 404 JSON（绝不回落 HTML）。
+- 全局安全响应头：`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`、`X-Frame-Options: DENY`；静态资源经 `_headers` 附加（HTML 另含 CSP）。
+- 程序化客户端接入方式见 [INTEGRATION.md](INTEGRATION.md)。
 
 ## 公开接口
 

@@ -15,7 +15,7 @@
 |---|---|
 | OIDC 登录劫持 | Authorization Code + PKCE；state/nonce 经 AES-256-GCM 加密 Cookie 绑定（有效期 10 分钟）；严格校验 Discovery Issuer 与配置一致；回调 redirect_uri 白名单；returnTo 仅接受本站相对路径（防开放重定向） |
 | CSRF | Cookie 使用 SameSite；状态变更接口校验来源/令牌 |
-| XSS | React 默认转义；不使用 dangerouslySetInnerHTML 渲染用户内容；严格 CSP（部署阶段细化） |
+| XSS | React 默认转义；不使用 dangerouslySetInnerHTML 渲染用户内容；严格 CSP（`default-src 'self'`，HTML 路径经 _headers 下发；`style-src 'unsafe-inline'` 为玻璃风主题的已知取舍）；全局安全响应头（nosniff / Referrer-Policy / X-Frame-Options: DENY） |
 | SSRF（S3 Endpoint 配置） | endpoint 强制 https（URL 解析校验）；端点由管理员配置而非用户输入；连接测试与后续请求一律 `redirect: "manual"`（3xx 直接判失败，不跟随）；真实环境的网络隔离能力以官方文档核实结果为准（TECH-VERIFICATION 第 6 项） |
 | SQL 注入 | D1 参数化查询，禁止字符串拼接 SQL |
 | JWT 签名算法混淆 | 仅接受 OIDC_ALLOWED_ALGORITHMS 白名单（默认 RS256/ES256），拒绝 none 与 HS 混淆 |
