@@ -14,18 +14,43 @@
 
 健康检查（含 D1 连通性）。响应：`{ "status": "ok" }`。
 
-### GET /f/{slug}
+### GET /api/v1/resources/{slug}
 
-资源详情页（HTML，前端路由/SSR 由架构定稿决定）。
+公开资源详情数据（供 /f/{slug} 页面消费）：
 
-### GET /d/{slug}
+- 公开资源：200 `{ "resource": { slug, displayName, fileName, fileSize, contentType, description, versionLabel, sha256, updatedAt }, "access": "public" }`；**不含 backend/object_key**。
+- 受限资源已登录且有角色：200，`access: "granted"`。
+- 受限资源未登录：404（元数据不可见，已确认 #8）。
+- 受限资源已登录无角色：403 明确拒绝。
+- 不存在/未发布：404（统一语义，防枚举）。
 
-永久直接下载地址。
+### POST /api/v1/resources/{slug}/download
 
-- 公开资源：流式返回文件。
-- 受限资源：浏览器用户未登录→引导登录页面；无权限→403 页面；API 客户端（带 Bearer Token）→401/403 JSON。
-- 已下架/不存在→404；存储异常→503。
-- 支持 HEAD、Range（206/416）、ETag、条件请求。
+`Authorization: Bearer <access_token>`。校验签名/Issuer/Audience/有效期/角色权限后返回：
+
+```json
+{
+  "slug": "launcher",
+  "name": "...",
+  "fileName": "...",
+  "fileSize": 123456,
+  "version": "（如有）",
+  "sha256": "（如有）",
+  "downloadUrl": "https://<site>/d/launcher",
+  "authRequired": true
+}
+```
+
+`downloadUrl` 始终指向 ResourceHub 自身；受限资源下载时仍需携带 Authorization 头。
+
+## 永久链接
+
+- `GET|HEAD /d/{slug}`：直接下载（SigV4 直通流式代理，响应头白名单过滤，无 S3 地址/凭据泄露）。
+  - 公开资源：匿名流式下载。
+  - 受限资源：浏览器未登录 → 302 引导登录（return_to 指回下载地址）；API 客户端无效令牌 → 401 JSON；无权限 → 403；已认证且有角色/管理员 → 下载。
+  - 不存在/未发布 → 404（统一语义）；后端停用/存储异常 → 503。
+  - 本阶段 `Cache-Control: private, no-store`（阶段 5 引入缓存策略后按资源配置）；Range/206/416 由阶段 5 实现。
+- `GET /f/{slug}`：资源详情页（SPA 路由，数据来自 `GET /api/v1/resources/{slug}`；页面美化属阶段 6）。
 
 ## 认证接口
 

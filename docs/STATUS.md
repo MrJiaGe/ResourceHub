@@ -4,9 +4,22 @@
 
 ## 当前阶段
 
-阶段 0、1、2 已完成；**阶段 3（S3 后端管理、凭据加密及连接测试）代码完成，模拟测试全部通过，等待真实 S3 后端联调**。
+阶段 0~3 已完成；**阶段 4（资源发布、资源权限及永久链接）代码完成，模拟测试全部通过（112 例），等待真实 S3/Logto 联调**。
 
 ## 已完成
+
+### 阶段 4（2026-12-02）
+
+- S3 模块扩展：`headObject`（元数据采集，etag→object_version）、`getObject`（流式响应）、`buildObjectUrl`/`validateObjectKey`（路径穿越防护、路径段编码）。
+- 资源模块 `src/server/resources/`：
+  - `validate.ts`：slug 规则（3-64 位小写字母/数字/连字符）、objectKey/displayName/sha256/permissions 校验。
+  - `service.ts`：发布（HeadObject 采集元数据，失败中止）、修改（对象变更重新 HeadObject、权限全量替换）、上下架、删除（仅 DB 记录，不动 S3）、分页列表。
+  - `access.ts`：权限判定唯一实现点——公开/任意角色 OR/管理员自动放行/受限未登录（三项已确认，见 DECISIONS.md D10）。
+  - `public.ts`：公开详情（受限未登录 404 语义；公开资源不受 OIDC 配置影响；不含 backend/object_key）。
+- 管理路由 `/api/v1/admin/resources`（列表/发布/修改/上下架/删除，requireAnyAuth + requireAdmin）。
+- 公开路由 `GET /api/v1/resources/{slug}`（详情）与 `POST /api/v1/resources/{slug}/download`（程序化下载 API，Bearer）。
+- 下载引擎 `src/server/download/engine.ts` + 永久下载路由 `GET|HEAD /d/{slug}`：严格流水线（资源 → 后端 → 鉴权 → 权限 → SigV4 → 流式透传）；响应头白名单（无 x-amz-* 泄露）、Content-Disposition（RFC 5987）、`Cache-Control: private, no-store`（阶段 5 引入缓存前统一禁缓存）。
+- 测试（workerd 模拟环境，累计 112 个全部通过）：校验 8、权限判定 6、资源服务 10、下载引擎 7（头过滤/泄露检查/防枚举/停用后端/HEAD/上游失败通用错误/URL 编码）、路由 7（公开详情无身份可访问/受限 503 fail closed/404 语义/管理接口 fail closed）。
 
 ### 阶段 3（2026-12-02）
 
@@ -83,6 +96,6 @@
 
 ## 需要用户决定的事项
 
-1. 阶段 3 代码已完成并通过模拟测试，确认后进入**阶段 4（资源发布、资源权限及永久链接）**。
-2. **13 项未确认需求**逐项确认或调整（DECISIONS.md 待确认表，含推荐方案）。
+1. 阶段 4 代码已完成并通过模拟测试，确认后进入**阶段 5（S3 下载代理缓存、流式传输、Range 及 CDN 缓存）**。
+2. **13 项未确认需求**剩余 10 项逐项确认或调整（DECISIONS.md 待确认表）。
 3. 是否推送远程仓库（当前仅本地提交，推送由用户执行或明确授权）。

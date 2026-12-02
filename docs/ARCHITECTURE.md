@@ -46,20 +46,19 @@
 ## 下载流水线（对应需求第 14 节，顺序不可变）
 
 ```
-请求 /d/{slug}（GET/HEAD，可带 Range）
+请求 /d/{slug}（GET/HEAD）
  1. D1 查资源记录（slug 索引）        → 不存在/未发布 → 404（不区分语义）
  2. 检查后端 enabled                  → 停用 → 503
- 3. 鉴权（如受限资源）：会话 或 Bearer → 失败/无角色行匹配 → 401/403
- 4. 权限：公开（无权限行）或角色匹配    → 任意匹配策略（D13）
- 5. cache.match（键见下）             → 命中：Range→206 / 条件→304 / 全量→200
+ 3. 鉴权（如受限资源）：会话 或 Bearer → 失败/无角色行匹配 → 401/403；浏览器未登录 → 302 登录
+ 4. 权限：公开（无权限行）或角色匹配    → 任意匹配策略（已确认）；管理员自动放行（已确认）
+ 5. cache.match（键见下）             → 【阶段 5 实现】
  6. 未命中：aws4fetch SigV4 请求头签名 GET 对象（redirect: manual）
  7. response.body 直接透传为 Response body（流式，不整读入内存）
- 8. 过滤响应头（去除 x-amz-* 等）；完整 200 且大小 ≤512MB 时 cache.put
+ 8. 过滤响应头（保留 Content-Type/Length/ETag/Last-Modified，剥离 x-amz-* 等）；附 Content-Disposition
 ```
 
+- 阶段 4 现状：步骤 5（缓存）未实现，响应统一 `Cache-Control: private, no-store` 防止中间层缓存绕过鉴权；Range/206/416 由阶段 5 引入。
 - 鉴权/权限读取失败一律拒绝，不降级（Fail closed）。
-- 缓存操作失败降级为直通代理；缓存键与用户身份解耦。
-- HEAD 请求不读 body，仅签名访问后回传元数据头。
 
 ## 缓存设计
 

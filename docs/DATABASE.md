@@ -41,7 +41,7 @@
 | description | TEXT | 文件描述 |
 | backend_id | TEXT FK→s3_backends.id | 所属后端 |
 | object_key | TEXT | S3 Object Key |
-| object_version | TEXT | 对象版本标识（ETag 等），参与缓存键 |
+| object_version | TEXT | 对象版本标识（HeadObject 的 ETag，去掉引号），参与缓存键 |
 | version_label | TEXT NULL | 可选版本号 |
 | sha256 | TEXT NULL | 可选完整性校验值 |
 | published | INTEGER | 发布状态（1=已发布） |
@@ -58,7 +58,8 @@
 | resource_id | TEXT FK→resources.id | 资源 |
 | role | TEXT | 要求的角色（一行一角色） |
 
-- 无对应行 = 公开资源；有行 = 受限资源，需匹配任意一行角色（默认任意匹配策略，见 DECISIONS.md）。
+- 无对应行 = 公开资源；有行 = 受限资源，需匹配任意一行角色（任意匹配 OR，已确认）；管理员自动放行（已确认）。
+- 权限管理接口采用**全量替换**语义：每次 PUT 资源时以 permissions 数组重建权限行。
 - 索引：`INDEX(resource_id)`；`UNIQUE(resource_id, role)`。
 
 ### sessions — 浏览器登录会话
