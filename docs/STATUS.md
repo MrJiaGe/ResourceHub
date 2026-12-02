@@ -4,9 +4,22 @@
 
 ## 当前阶段
 
-阶段 0、1 已完成并获批准；**阶段 2（OIDC 认证与角色权限）代码完成，模拟测试全部通过，等待真实 Logto 联调**。
+阶段 0、1、2 已完成；**阶段 3（S3 后端管理、凭据加密及连接测试）代码完成，模拟测试全部通过，等待真实 S3 后端联调**。
 
 ## 已完成
+
+### 阶段 3（2026-12-02）
+
+- 依赖：aws4fetch 1.0.20（SigV4 签名，阶段 5 下载代理复用）。
+- 迁移 `migrations/0003_storage.sql`：s3_backends + resources + resource_permissions（资源表提前建表供引用检查），本地应用成功。
+- S3 模块 `src/server/s3/`：
+  - `url.ts`：endpoint 强制 https（SSRF 基础防护）；path-style / virtual-hosted 两种寻址 URL 构建；virtual-hosted 强制 bucket DNS 规范。
+  - `crypto.ts`：凭据 AES-256-GCM 加解密（purpose=s3-credentials，与 SESSION_SECRET 隔离）；ENCRYPTION_KEY 缺失拒绝。
+  - `client.ts`：aws4fetch AwsV4Signer 请求头签名 HeadBucket 连接测试；`redirect: "manual"` 不跟随重定向；失败信息通用化不回显 S3 细节。
+  - `service.ts`：CRUD + 引用检查（resources 引用的后端禁止删除）+ 密钥唯一冲突映射；列表永不返回 Secret（仅 hasSecret 标记）。
+- 管理路由 `/api/v1/admin/backends`（GET 列表 / POST / GET :id / PUT / POST :id/test / PATCH :id/enabled / DELETE :id），统一 requireAnyAuth + requireAdmin；新增 requireAnyAuth 复合认证（Bearer 优先，否则会话）。
+- 测试（workerd 模拟环境，累计 74 个全部通过）：URL 与寻址 10、凭据加密 5、连接测试签名/寻址/重定向/通用错误 6、后端 CRUD/引用保护/管理员中间件/路由 fail-closed 12+。
+- 冒烟验证（真实 wrangler dev）：health 200；未配置认证时 `/api/v1/admin/backends` 503（fail closed）。
 
 ### 阶段 2（2026-12-02）
 
@@ -62,8 +75,14 @@
 3. 配置 getCustomJwtClaims 向 Access Token 注入 `roles`（管理员用户需含 `OIDC_ADMIN_ROLES` 中角色，如 admin）。
 4. 将 `SITE_URL / OIDC_ISSUER / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET / OIDC_AUDIENCE / OIDC_ADMIN_ROLES / SESSION_SECRET` 填入本地 `.dev.vars`（参照 .dev.vars.example）。
 
+## 待办：S3 测试桶清单（真实联调前置，由用户提供）
+
+1. 测试桶信息：Endpoint、Region、Bucket、Access Key ID、Secret Access Key（建议仅 HeadBucket/List 读权限）。
+2. 寻址模式：path-style 或 virtual-hosted。
+3. 信息仅在管理后台（或联调时手工调用管理 API）配置，凭据经 ENCRYPTION_KEY 加密入库，不写入任何文件。
+
 ## 需要用户决定的事项
 
-1. 阶段 2 代码已完成并通过模拟测试，确认后进入**阶段 3（S3 后端管理、凭据加密及连接测试）**。
+1. 阶段 3 代码已完成并通过模拟测试，确认后进入**阶段 4（资源发布、资源权限及永久链接）**。
 2. **13 项未确认需求**逐项确认或调整（DECISIONS.md 待确认表，含推荐方案）。
 3. 是否推送远程仓库（当前仅本地提交，推送由用户执行或明确授权）。

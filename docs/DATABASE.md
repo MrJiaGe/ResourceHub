@@ -17,11 +17,11 @@
 |---|---|---|
 | id | TEXT PK | 内部 ID（uuid） |
 | name | TEXT UNIQUE | 存储名称 |
-| endpoint | TEXT | S3 Endpoint |
+| endpoint | TEXT | S3 Endpoint（强制 https） |
 | region | TEXT | Region |
 | bucket | TEXT | Bucket 名 |
 | access_key_id | TEXT | Access Key ID（明文，非机密部分） |
-| secret_encrypted | BLOB | Secret Access Key 密文（AES-256-GCM，含 IV 与密钥版本） |
+| secret_encrypted | TEXT | Secret Access Key 密文（AES-256-GCM，格式 `v1.<iv>.<ciphertext>`，purpose=s3-credentials） |
 | path_style | INTEGER | 1=path-style，0=virtual-hosted-style |
 | enabled | INTEGER | 启用状态 |
 | created_at / updated_at | TEXT | 时间戳 |

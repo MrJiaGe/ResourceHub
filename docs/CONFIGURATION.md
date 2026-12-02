@@ -32,7 +32,7 @@
 |---|---|
 | OIDC_CLIENT_SECRET | 机密客户端（Logto Traditional Web 应用）所需，阶段 2 起必填 |
 | SESSION_SECRET | 会话与登录状态加密密钥（AES-256-GCM，HKDF 按用途派生），阶段 2 起必填 |
-| ENCRYPTION_KEY | S3 凭据加密主密钥（AES-256-GCM，独立生成；阶段 3 引入，与 SESSION_SECRET 隔离） |
+| ENCRYPTION_KEY | S3 凭据加密主密钥（AES-256-GCM，purpose=s3-credentials），阶段 3 起必填，与 SESSION_SECRET 隔离 |
 | DOWNLOAD_SIGNING_KEY | 临时下载 Ticket 签名密钥（未实施，预留） |
 
 不同用途密钥隔离，不共用。禁止在源码、示例文件中提供默认密钥。

@@ -16,7 +16,7 @@
 | OIDC 登录劫持 | Authorization Code + PKCE；state/nonce 经 AES-256-GCM 加密 Cookie 绑定（有效期 10 分钟）；严格校验 Discovery Issuer 与配置一致；回调 redirect_uri 白名单；returnTo 仅接受本站相对路径（防开放重定向） |
 | CSRF | Cookie 使用 SameSite；状态变更接口校验来源/令牌 |
 | XSS | React 默认转义；不使用 dangerouslySetInnerHTML 渲染用户内容；严格 CSP（部署阶段细化） |
-| SSRF（S3 Endpoint 配置） | 限制协议为 https；端点由管理员配置而非用户输入；限制重定向跟随行为；如实评估 Workers 网络能力边界 |
+| SSRF（S3 Endpoint 配置） | endpoint 强制 https（URL 解析校验）；端点由管理员配置而非用户输入；连接测试与后续请求一律 `redirect: "manual"`（3xx 直接判失败，不跟随）；真实环境的网络隔离能力以官方文档核实结果为准（TECH-VERIFICATION 第 6 项） |
 | SQL 注入 | D1 参数化查询，禁止字符串拼接 SQL |
 | JWT 签名算法混淆 | 仅接受 OIDC_ALLOWED_ALGORITHMS 白名单（默认 RS256/ES256），拒绝 none 与 HS 混淆 |
 | JWT Audience 混淆 | 严格校验 OIDC_AUDIENCE |
@@ -29,7 +29,7 @@
 | 缓存绕过鉴权 | 下载流程固定顺序：鉴权 → 查缓存；缓存键与用户身份解耦 |
 | 缓存投毒/污染 | 缓存键含后端标识 + 对象版本；不缓存包含用户特异性内容的响应；校验响应头 |
 | 权限修改/下架后继续放行 | 缓存键包含策略版本；权限与发布状态每次实时查 D1 |
-| S3 凭据泄露 | D1 内 AES-256-GCM 加密；主密钥存 Worker Secrets；API/日志/前端不返回 Secret；密文格式含密钥版本 |
+| S3 凭据泄露 | D1 内 AES-256-GCM 加密（purpose=s3-credentials）；主密钥存 Worker Secrets（ENCRYPTION_KEY，与 SESSION_SECRET 隔离）；API/日志/前端不返回 Secret（列表仅标记 hasSecret）；密文格式含版本前缀（v1）；密钥轮换机制待办 |
 | S3 地址/预签名 URL 泄露 | 全部下载经 Worker 流式转发；过滤响应头（含 x-amz-*）、Location、S3 XML 错误体；不使用 302 跳转 |
 | 开放重定向 | 登录回跳地址白名单校验（仅本站路径） |
 | Token 重放/泄露 | JWT 有效期控制；禁止 Token 进 URL；nbf 校验 |
