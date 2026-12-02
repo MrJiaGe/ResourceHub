@@ -19,6 +19,8 @@ export interface Env {
   // 会话
   SESSION_TTL?: string;
   SESSION_SECRET?: string;
+  // S3 凭据加密（阶段 3）
+  ENCRYPTION_KEY?: string;
   [key: string]: unknown;
 }
 

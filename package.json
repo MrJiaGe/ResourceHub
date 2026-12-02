@@ -14,6 +14,7 @@
     "types": "wrangler types"
   },
   "dependencies": {
+    "aws4fetch": "^1.0.20",
     "hono": "^4.13.23",
     "jose": "^6.2.19",
     "openid-client": "^6.9.1",

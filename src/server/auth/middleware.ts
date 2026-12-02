@@ -135,6 +135,20 @@ export function requireAdmin(): MiddlewareHandler<AppEnv> {
   };
 }
 
+/**
+ * 复合认证：携带 Bearer 头走程序化验签，否则走浏览器会话。
+ * 之后仍需 requireAdmin 独立校验管理员角色（前端隐藏入口不是安全机制）。
+ */
+export function requireAnyAuth(): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const header = c.req.header("Authorization");
+    if (header?.startsWith("Bearer ")) {
+      return requireBearer()(c, next);
+    }
+    return requireSession()(c, next);
+  };
+}
+
 /** 登出时清理会话记录；会话 Cookie 缺失或会话无效不视为错误 */
 export async function destroySessionIfExists(env: Env, sessionId: string | undefined): Promise<void> {
   if (!sessionId) return;

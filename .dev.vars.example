@@ -19,5 +19,8 @@ OIDC_ADMIN_ROLES=admin
 # 会话密钥（必需）：openssl rand -base64 32
 SESSION_SECRET=replace-with-random-32-byte-secret
 
-# ---- 阶段 3+：预留 ----
-# ENCRYPTION_KEY=（S3 凭据加密主密钥，与 SESSION_SECRET 隔离）
+# ---- 阶段 3：S3 凭据加密（必需）----
+# 与 SESSION_SECRET 隔离；openssl rand -base64 32
+ENCRYPTION_KEY=replace-with-another-random-32-byte-secret
+
+# ---- 阶段 3+：真实 S3 后端联调时在管理后台配置，不走环境变量 ----
