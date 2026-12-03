@@ -1,5 +1,11 @@
 # 项目状态
 
+## 跨应用授权审查改进（2026-12-03）
+
+- `OIDC_SCOPE_ROLES` 默认禁用。使用 API scope 判定管理员的部署需显式列出映射。已有角色声明不会回退到 scope。
+- 资源创建与全量编辑共用字段映射。跨 appid 白名单在平台自身应用之外追加应用。D1 读取拒绝非规范的 appid 配置，通配仅存储为空数组。
+- 前端与 Worker 的 TypeScript 检查及 Vite 构建通过。隔离 workerd 回归 19 个文件、176 项通过。新增覆盖非规范存储值，以及跨 appid 访问详情、取链接、下载和移出白名单后的撤权。模拟 OIDC/S3 联合测试也验证了显式 scope 映射可授予管理员权限。本次改动尚未在真实租户或生产环境复验。
+
 ## 阶段 8 审查修复（2026-12-03）
 
 - 资源权限、对象和发布状态改用原子记录。新增 D1 升级迁移、后端引用约束、永久 Slug 注册及发布版本约束。
@@ -132,7 +138,7 @@
 ## 当前真实联调状态（2026-12-03，实际测试已确认）
 
 1. **真实 Logto 登录闭环：通过**。登录 → Logto 认证 → 回调建会话 → `/auth/me` 200，subject 正常。
-2. **管理员判定：通过**。部署租户 IDP 采用 Logto RBAC 模型：API Resource 注册权限（`all`）→ 角色包含权限 → 用户分配角色，授权请求显式申请该权限后 Access Token 的 `scope` claim 含权限名。服务端角色解析为 `roles` claim 优先、`scope` claim 兜底（`resolveRoles`），与 `OIDC_ADMIN_ROLES` 交集判定管理员；浏览器实测 `/auth/me` 返回 `isAdmin: true`。标准 Logto 的 API Resource Access Token 不含 `roles` claim（实测确认），Custom JWT/getCustomJwtClaims 为可选替代方案。
+2. **管理员判定：前次联调通过**。部署租户 IDP 采用 Logto RBAC 模型：API Resource 注册权限（`all`）→ 角色包含权限 → 用户分配角色，授权请求显式申请该权限后 Access Token 的 `scope` claim 含权限名。服务端角色解析为 `roles` claim 优先、`scope` claim 兜底（`resolveRoles`），与 `OIDC_ADMIN_ROLES` 交集判定管理员；浏览器实测 `/auth/me` 返回 `isAdmin: true`。标准 Logto 的 API Resource Access Token 不含 `roles` claim（实测确认），Custom JWT/getCustomJwtClaims 为可选替代方案。新版要求用 `OIDC_SCOPE_ROLES` 显式配置该权限，见配置说明。
 3. **真实 S3 端到端：通过**。ihep 测试桶（path-style）经管理后台配置（凭据 AES-256-GCM 加密入库），HeadBucket 连接测试 200；10MB 测试对象验证：公开全量下载 200（Content-Length/ETag 与源对象一致）、Range `bytes=0-1023` 返回 206 + 正确 Content-Range、HEAD 200、受限资源未登录 302 跳登录（`return_to` 保留目标）、管理员会话受限下载 200、不存在 slug 返回 404 JSON、详情 API 不泄露后端配置与 objectKey；Range 区间内容与直连 S3 同区间逐字节一致（sha256 相同）。
 4. **本地 D1 迁移运维发现**：`wrangler dev` 不自动应用 migration，本地库曾停留在 0003（缺 `resource_slugs` 表与 `revision` 列），发布资源时报 D1_TYPE_ERROR。已用 `wrangler d1 migrations apply resourcehub --local` 补齐 0004。部署生产时须记得执行 `wrangler d1 migrations apply`（DEPLOYMENT.md 已含）。
 5. **跨 appid 访问控制（2026-12-03 新增功能，实际测试已确认）**：受限资源可选配置 `allowedClientIds` 三态（null=仅本平台应用 / []=通配 / appid 白名单），与角色校验双重条件，M2M 恒拒（DECISIONS.md D11）。172 项单测通过；本地 dev 实测：白名单/通配 UI 保存与回填、列表展示、本平台应用会话下载 200、未登录 fail closed（302/401）、admin 路由字段提取缺陷（PUT 遗漏 allowedClientIds）已修复。
