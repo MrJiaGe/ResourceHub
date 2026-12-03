@@ -16,6 +16,7 @@ export interface AuthConfig {
   resource: string;
   scopes: string;
   rolesClaim: string;
+  scopeRoles: string[];
   adminRoles: string[];
   allowedAlgorithms: string[];
   clockTolerance: number;
@@ -94,6 +95,7 @@ export function getAuthConfig(env: Env): AuthConfig {
     resource: env.OIDC_RESOURCE?.trim() || env.OIDC_AUDIENCE!,
     scopes: env.OIDC_SCOPES?.trim() || "openid profile roles",
     rolesClaim: env.OIDC_ROLES_CLAIM?.trim() || "roles",
+    scopeRoles: splitList(env.OIDC_SCOPE_ROLES),
     adminRoles,
     allowedAlgorithms: allowedAlgorithms.length > 0 ? allowedAlgorithms : ["RS256", "ES256", "ES384"],
     clockTolerance: toInt(env.OIDC_CLOCK_TOLERANCE, 60),

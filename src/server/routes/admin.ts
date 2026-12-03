@@ -22,6 +22,7 @@ import {
   setResourcePublished,
   updateResource,
 } from "../resources/service";
+import type { ResourceInput } from "../resources/types";
 import { ValidationError } from "../s3/url";
 import type { AppEnv } from "../types";
 
@@ -64,6 +65,23 @@ async function parseJsonBody(c: Context<AppEnv>): Promise<Record<string, unknown
   } catch {
     return null;
   }
+}
+
+/** 提取创建与编辑共用的字段，由资源服务执行运行时校验。 */
+function readResourceInput(body: Record<string, unknown>): ResourceInput {
+  return {
+    slug: body.slug as string,
+    displayName: body.displayName as string,
+    fileName: body.fileName as string | undefined,
+    description: body.description as string | undefined,
+    backendId: body.backendId as string,
+    objectKey: body.objectKey as string,
+    versionLabel: body.versionLabel as string | undefined,
+    sha256: body.sha256 as string | undefined,
+    permissions: body.permissions as string[],
+    allowedClientIds: body.allowedClientIds as string[] | null | undefined,
+    cachePolicy: body.cachePolicy as string | undefined,
+  };
 }
 
 // 列表：永不返回 Secret
@@ -183,18 +201,8 @@ adminRoute.post("/resources", async (c) => {
       c.env.DB,
       c.env,
       {
-        slug: body.slug as string,
-        displayName: body.displayName as string,
-        fileName: body.fileName as string | undefined,
-        description: body.description as string | undefined,
-        backendId: body.backendId as string,
-        objectKey: body.objectKey as string,
-        versionLabel: body.versionLabel as string | undefined,
-        sha256: body.sha256 as string | undefined,
-        permissions: body.permissions as string[],
-        allowedClientIds: body.allowedClientIds as string[] | null | undefined,
+        ...readResourceInput(body),
         published: body.published as boolean | undefined,
-        cachePolicy: body.cachePolicy as string | undefined,
       },
     );
     return c.json({ resource: summary }, 201);
@@ -213,17 +221,7 @@ adminRoute.put("/resources/:id", async (c) => {
       c.env,
       c.req.param("id"),
       {
-        slug: body.slug as string,
-        displayName: body.displayName as string,
-        fileName: body.fileName as string | undefined,
-        description: body.description as string | undefined,
-        backendId: body.backendId as string,
-        objectKey: body.objectKey as string,
-        versionLabel: body.versionLabel as string | undefined,
-        sha256: body.sha256 as string | undefined,
-        permissions: body.permissions as string[],
-        allowedClientIds: body.allowedClientIds as string[] | null | undefined,
-        cachePolicy: body.cachePolicy as string | undefined,
+        ...readResourceInput(body),
         revision: body.revision as number | undefined,
       },
     );

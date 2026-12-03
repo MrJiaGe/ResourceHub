@@ -9,7 +9,7 @@ type AccessResource = Pick<ResourceSummary, "accessMode" | "permissions"> & {
 
 /**
  * 跨 appid 校验：令牌签发应用是否被允许。
- * ownClientId 为平台自身应用（OIDC_CLIENT_ID）；
+ * 平台自身应用（OIDC_CLIENT_ID）始终通过应用维度，角色仍由 resolveAccess 校验。
  * allowedClientIds 三态见 migrations/0005_cross_app_access.sql：null 仅本 app、[] 通配、数组白名单。
  */
 export function clientAllowed(
@@ -20,7 +20,7 @@ export function clientAllowed(
   if (!clientId) return false;
   if (ownClientId && clientId === ownClientId) return true;
   if (!allowedClientIds) return false;
-  if (allowedClientIds.length === 0 || allowedClientIds.includes("*")) return true;
+  if (allowedClientIds.length === 0) return true;
   return allowedClientIds.includes(clientId);
 }
 

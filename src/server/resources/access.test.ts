@@ -13,7 +13,7 @@ const otherUser: AuthUser = { kind: "user", subPair: "i|o", clientId: OTHER_APP,
 const m2m: AuthUser = { kind: "client", subPair: "i|m", clientId: OTHER_APP, roles: [], isAdmin: false };
 
 describe("clientAllowed", () => {
-  it("本平台应用始终放行", () => {
+  it("本平台应用始终通过应用校验", () => {
     expect(clientAllowed(OWN_APP, null, OWN_APP)).toBe(true);
     expect(clientAllowed(OWN_APP, [], OWN_APP)).toBe(true);
     expect(clientAllowed(OWN_APP, [OTHER_APP], OWN_APP)).toBe(true);
@@ -24,9 +24,9 @@ describe("clientAllowed", () => {
     expect(clientAllowed(OTHER_APP, null)).toBe(false);
   });
 
-  it("勾选未填（[]）或含 * 时通配", () => {
+  it("仅空数组表示通配", () => {
     expect(clientAllowed(OTHER_APP, [], OWN_APP)).toBe(true);
-    expect(clientAllowed(OTHER_APP, ["*"], OWN_APP)).toBe(true);
+    expect(clientAllowed(OTHER_APP, ["*"], OWN_APP)).toBe(false);
   });
 
   it("白名单命中放行、未命中拒绝", () => {

@@ -18,9 +18,10 @@
 | OIDC_CLIENT_ID | OIDC 客户端 ID | 必填 |
 | OIDC_AUDIENCE | 资源 API Audience；使用 Logto 时为 API Resource 标识（不注册 Resource 会签发不透明令牌，平台拒绝，Fail closed） | 必填 |
 | OIDC_RESOURCE | 授权请求携带的 resource indicator（授权、换码和刷新均传递，Logto 场景通常与 OIDC_AUDIENCE 相同） | 可省略（默认取 OIDC_AUDIENCE） |
-| OIDC_SCOPES | 申请的 Scope；默认含 `roles`，IDP 在 Access Token 注入角色声明 | `openid profile roles` |
-| OIDC_ROLES_CLAIM | 角色 Claim 路径；IDP 通过 scope 或 Custom JWT 将角色注入 Access Token | `roles` |
-| OIDC_ADMIN_ROLES | 管理员角色列表（逗号分隔）；管理员判定 = 已验证令牌角色（OIDC_ROLES_CLAIM）与该列表取交集，无独立 admin 声明 | 必填 |
+| OIDC_SCOPES | 授权请求中申请的 scope。使用 Logto API 权限模式时，包含所需的 API 权限名 | `openid profile roles` |
+| OIDC_ROLES_CLAIM | Access Token 中角色数组的 Claim 路径 | `roles` |
+| OIDC_SCOPE_ROLES | 逗号分隔的 API scope 白名单。角色声明路径缺失时，将已授予且命中此名单的 scope 映射为同名角色 | 可省略，默认禁用 |
+| OIDC_ADMIN_ROLES | 逗号分隔的管理员角色列表。已验证令牌的解析角色与该列表取交集 | 必填 |
 | OIDC_ALLOWED_ALGORITHMS | 允许的签名算法（逗号分隔）；Logto 默认 EC/ES384，实际以 Discovery 宣告为准 | `RS256,ES256,ES384` |
 | OIDC_CLOCK_TOLERANCE | 时钟误差（秒） | `60` |
 | SESSION_TTL | 会话有效期（秒） | `86400` |
@@ -56,7 +57,11 @@ S3 后端与加密凭据、资源记录、访问权限、发布状态、缓存�
 
 ## OIDC_ROLES_CLAIM 路径语法
 
-点号分隔的 Claim 路径，如 `roles`、`groups`、`realm_access.roles`、`resource_access.{client_id}.roles`。路径中含特殊字符的 Claim 名暂不支持（在设计定稿时明确转义规则）。解析结果统一为字符串数组；解析失败按无角色处理（默认拒绝）。
+点号分隔的 Claim 路径，如 `roles`、`groups`、`realm_access.roles`、`resource_access.{client_id}.roles`。路径中含特殊字符的 Claim 名暂不支持（在设计定稿时明确转义规则）。解析结果为字符串数组。角色声明存在但为空或格式错误时，不触发 scope 回退。
+
+### 使用 API scope 作为角色
+
+仅依赖 Logto API 权限的部署，升级时需显式配置 `OIDC_SCOPE_ROLES`。例如，租户用 `all` 作为管理员 API 权限时，在授权请求的 `OIDC_SCOPES` 中申请 `all`，并设置 `OIDC_SCOPE_ROLES=all` 和 `OIDC_ADMIN_ROLES=all`。令牌须实际包含已授予的 `all`，才能将其映射为同名角色。若某个 API 权限也用于资源访问，将其名称加入 `OIDC_SCOPE_ROLES` 并填入相应资源的角色列表。
 
 ## 存储出站范围
 

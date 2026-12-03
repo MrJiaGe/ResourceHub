@@ -1,7 +1,7 @@
 // 资源元数据、发布状态和权限存于同一条 D1 记录。
 import { ConflictError, getBackendRecord, getS3Credentials, NotFoundError } from "../s3/service";
 import { headObject } from "../s3/client";
-import { validateResourceInput } from "./validate";
+import { isValidClientId, validateResourceInput } from "./validate";
 import type { AccessMode, ResourceInput, ResourceSummary } from "./types";
 import type { Env } from "../types";
 
@@ -51,7 +51,7 @@ function rowToSummary(row: ResourceRow): ResourceSummary {
     publishedAt: row.published_at,
     accessMode: row.access_mode,
     permissions,
-    allowedClientIds: parseAllowedClientIds(row.allowed_client_ids_json),
+    allowedClientIds: parseAllowedClientIds(row.allowed_client_ids_json, row.access_mode),
     cachePolicy: row.cache_policy,
     revision: row.revision,
     createdAt: row.created_at,
@@ -59,11 +59,11 @@ function rowToSummary(row: ResourceRow): ResourceSummary {
   };
 }
 
-/** 解析跨 appid 白名单三态存储：JSON null / 字符串数组；任何其他形态视为数据损坏拒绝 */
-function parseAllowedClientIds(blob: string): string[] | null {
+/** 仅接受规范存储。受限资源使用 null、空数组或合法 appid 列表。 */
+function parseAllowedClientIds(blob: string, accessMode: AccessMode): string[] | null {
   const parsed: unknown = JSON.parse(blob);
   if (parsed === null) return null;
-  if (Array.isArray(parsed) && parsed.every((id) => typeof id === "string")) return parsed;
+  if (accessMode === "restricted" && Array.isArray(parsed) && parsed.every(isValidClientId)) return parsed;
   throw new Error("资源跨 appid 配置数据无效");
 }
 

@@ -15,10 +15,10 @@ it("把旧库的公开和受限资源迁移到同一权限记录，并保存现�
   }
   await env.DB.prepare("INSERT INTO resource_permissions VALUES ('legacy-role', 'legacy-private', 'reader')").run();
   await applyD1Migrations(env.DB, migrations);
-  const { results } = await env.DB.prepare("SELECT slug, file_name, access_mode, permissions_json FROM resources ORDER BY slug").all();
+  const { results } = await env.DB.prepare("SELECT slug, file_name, access_mode, permissions_json, allowed_client_ids_json FROM resources ORDER BY slug").all();
   expect(results).toEqual([
-    { slug: "legacy-private", file_name: "legacy-private.download", access_mode: "restricted", permissions_json: '["reader"]' },
-    { slug: "legacy-public", file_name: "legacy-public.download", access_mode: "public", permissions_json: "[]" },
+    { slug: "legacy-private", file_name: "legacy-private.download", access_mode: "restricted", permissions_json: '["reader"]', allowed_client_ids_json: "null" },
+    { slug: "legacy-public", file_name: "legacy-public.download", access_mode: "public", permissions_json: "[]", allowed_client_ids_json: "null" },
   ]);
   const slugs = await env.DB.prepare("SELECT COUNT(*) AS count FROM resource_slugs").first<number>("count");
   expect(slugs).toBe(2);

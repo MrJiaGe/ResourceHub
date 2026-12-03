@@ -12,7 +12,7 @@ export interface ResourceInput {
   sha256?: string;
   /** 必须显式提交角色数组，空数组表示公开。 */
   permissions: string[];
-  /** 跨 appid 白名单：null = 仅本平台应用；[] = 本租户任何应用（通配）；非空数组 = appid 白名单。角色校验始终要求。 */
+  /** 跨 appid 白名单：null = 仅本平台应用；[] = 本租户任何应用（通配）；非空数组 = 在平台自身应用之外追加允许的 appid。角色校验始终要求。 */
   allowedClientIds?: string[] | null;
   published?: boolean;
   /** Worker 内部缓存策略。旧值 private-no-store 与 no-store 等效。 */

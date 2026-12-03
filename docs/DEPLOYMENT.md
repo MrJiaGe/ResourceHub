@@ -51,7 +51,7 @@ npm run typecheck
 ## OIDC 提供商配置（以 Logto 为例）
 
 1. 创建 API Resource（resource indicator），其标识即 OIDC_AUDIENCE；不注册则签发不透明令牌，平台将拒绝（Fail closed）。
-2. 配置 getCustomJwtClaims 向 Access Token 注入角色（默认 roles 仅在 ID Token，见 DECISIONS.md D6）。
+2. 默认使用 Access Token 中的角色声明，例如用 `getCustomJwtClaims` 注入。若租户使用 Logto API 权限，请在 `OIDC_SCOPES` 中申请所需权限，并用 `OIDC_SCOPE_ROLES` 显式列出映射为同名角色的权限。现有使用 API scope 判定管理员的实例，升级时需在 Worker 配置中提供该白名单。
 3. 回调地址：`https://<你的域名>/api/v1/auth/callback`。
 4. 签名算法默认 EC/ES384；OIDC_ALLOWED_ALGORITHMS 需包含实际算法。
 
@@ -72,3 +72,9 @@ npm run typecheck
 2. 在维护窗口内按部署流程应用 D1 迁移并发布匹配的 Worker。旧版 Worker 与迁移后的资源结构不兼容，回滚旧版代码时同时恢复迁移前数据库。
 3. 核对 `/api/*` 和 `/d/*` 都优先进入 Worker。通过浏览器详情页点击下载，再用 Bearer 走「取得地址 → 下载」流程，最后检查改权、同 Key 更新、HEAD 和 Range。
 4. 对旧版已在客户端产生的公开缓存，旧响应可能延续到原有过期时间。新版输出禁止下游缓存。
+
+## 现有实例升级到跨 appid 访问控制
+
+1. 备份 D1，列出仍由其他应用下载的受限资源及其 `client_id`。存量资源应用 `0005_cross_app_access.sql` 后默认仅允许平台自身应用。此前成功的跨应用请求将在此版本中返回 403，直到相应资源配置允许的 appid。
+2. 在维护窗口先应用尚未执行的 D1 迁移，再部署新版 Worker。`0005` 只新增字段，已运行 `0004` 的实例可在原 Worker 仍运行时先应用 `0005`。使用 API scope 授予管理员权限的实例，发布时同步配置 `OIDC_SCOPE_ROLES`，确保管理员能编辑受限资源。
+3. 逐个编辑受影响的资源，开启跨 appid 放行并保存清单中的 appid。用对应应用的用户令牌复验详情、取链接和下载，再核对平台自身应用仍可正常下载。

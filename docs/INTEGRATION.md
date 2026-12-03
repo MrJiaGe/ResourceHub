@@ -17,7 +17,7 @@ Authorization: Bearer <ACCESS_TOKEN>
 通过你的 OIDC 身份提供商（如 Logto）签发的 Access Token：
 
 - 向 Logto 请求授权、换码和刷新时都携带同一个 **API Resource**。令牌必须包含 `exp`、`sub`、`client_id`，Audience 必须匹配部署配置的独立 API Resource。
-- 受限资源要求特定角色：角色由 IDP 管理员配置并注入 Access Token（如 Logto 的 getCustomJwtClaims，或 Logto RBAC 下 API 权限经 scope 授予）；任意匹配一个所需角色即可访问。
+- 受限资源要求特定角色：角色由 IDP 管理员配置并注入 Access Token（如 Logto 的 getCustomJwtClaims，或在 `OIDC_SCOPE_ROLES` 中将 Logto API 权限映射为同名角色）；任意匹配一个所需角色即可访问。
 - **应用（appid）校验**：受限资源可由管理员配置"跨 appid 放行"（见下）。未配置时仅部署站点自身应用（`OIDC_CLIENT_ID`）签发的令牌可访问受限资源；第三方应用（如你的更新器 App）签发的令牌会被拒绝，除非该资源勾选了跨 appid 且你的应用 appid 在白名单内或资源配置为通配。
 
 ### 跨 appid 放行（由资源管理员配置）
@@ -27,11 +27,11 @@ Authorization: Bearer <ACCESS_TOKEN>
 | 资源配置 | 允许访问的令牌 |
 |---|---|
 | 未勾选跨 appid（默认） | 仅平台自身应用的**用户令牌** |
-| 勾选且填写 appid 列表 | 列表内应用的**用户令牌** |
+| 勾选且填写 appid 列表 | 平台自身应用和列表内应用的**用户令牌** |
 | 勾选且填写 `*` 或留空 | 本身份服务签发的**任何应用**的用户令牌 |
 
 - 配置跨 appid 不免除角色要求：令牌仍须满足资源的角色配置（或为管理员）。
-- M2M 机器令牌（`client_credentials`）在任何配置下均被拒绝。
+- 受限资源的三种配置均拒绝 M2M 机器令牌（`client_credentials`）。
 
 ### M2M 令牌（机器对机器）
 
@@ -92,7 +92,7 @@ curl -L -C - -H "Authorization: Bearer <ACCESS_TOKEN>" -o launcher.zip https://d
 | 状态码 | 含义 | 处理建议 |
 |---|---|---|
 | 401 | 未认证 / 令牌无效或过期 | 刷新令牌后重试；确认授权请求携带了 API Resource |
-| 403 | 已认证但无所需角色 | 联系管理员分配角色，或检查角色 claim 注入配置 |
+| 403 | 已认证但 appid、角色或主体类型不符合策略 | 核对 `client_id`、用户角色及资源的跨 appid 配置 |
 | 404 | 资源不存在或已下架（统一语义，无法区分） | 停止重试 |
 | 503 | 存储后端停用 / 上游异常 / 平台额度耗尽 | 稍后重试；503 持续出现请联系站点管理员 |
 | 416 | Range Not Satisfiable | 修正 Range 范围 |

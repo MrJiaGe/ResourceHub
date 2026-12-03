@@ -13,6 +13,7 @@ export interface Env {
   OIDC_RESOURCE?: string;
   OIDC_SCOPES?: string;
   OIDC_ROLES_CLAIM?: string;
+  OIDC_SCOPE_ROLES?: string;
   OIDC_ADMIN_ROLES?: string;
   OIDC_ALLOWED_ALGORITHMS?: string;
   OIDC_CLOCK_TOLERANCE?: string;

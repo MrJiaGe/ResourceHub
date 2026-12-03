@@ -10,9 +10,11 @@ OIDC_CLIENT_SECRET=your-client-secret
 OIDC_AUDIENCE=https://your-api-resource-identifier
 # OIDC_RESOURCE 与 OIDC_AUDIENCE 相同时可省略
 # OIDC_RESOURCE=
-# 默认 openid profile roles（roles 触发 IDP 在 Access Token 注入角色声明）
+# 默认请求 openid profile roles。独立 API 权限也需在授权时申请。
 # OIDC_SCOPES=openid profile roles
 # OIDC_ROLES_CLAIM=roles
+# 可选。角色声明缺失时，将已授予且列在这里的 API scope 映射为同名角色。
+# OIDC_SCOPE_ROLES=all
 OIDC_ADMIN_ROLES=admin
 # OIDC_ALLOWED_ALGORITHMS=RS256,ES256,ES384
 # OIDC_CLOCK_TOLERANCE=60

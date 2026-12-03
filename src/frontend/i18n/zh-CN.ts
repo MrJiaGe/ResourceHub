@@ -67,7 +67,7 @@ export const zhCN = {
     restrictedNoRoles: "受限（未配置角色，当前拒绝所有访问）",
     permissionsHint: "每行一个角色，可含逗号；用户拥有其中任一角色即可下载。至少填写一个角色",
     crossApp: "跨 appid 放行",
-    crossAppHint: "勾选后，所填应用签发的用户令牌可参与访问校验；未勾选时仅平台自身应用的用户令牌可访问",
+    crossAppHint: "平台自身应用始终参与访问校验。勾选后可加入其他应用，所有用户仍须通过角色校验",
     crossAppWildcardHint: "每行一个 appid；填写 * 或留空表示放行本身份服务签发的所有应用。角色校验仍然必需",
     crossAppInvalid: "appid 需为 3-64 位字母、数字、下划线或连字符，或仅填一个 *",
     crossAppPrefix: "跨 appid",

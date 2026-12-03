@@ -7,6 +7,10 @@ export function isValidSlug(slug: unknown): slug is string {
   return typeof slug === "string" && /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/.test(slug);
 }
 
+export function isValidClientId(value: unknown): value is string {
+  return typeof value === "string" && /^[\w-]{3,64}$/.test(value);
+}
+
 function requiredText(value: unknown, field: string): asserts value is string {
   if (typeof value !== "string" || !value.trim()) throw new ValidationError(`${field} 不能为空`);
 }
@@ -60,7 +64,7 @@ export function validateResourceInput(input: Omit<ResourceInput, "permissions"> 
     if (wildcardCount > 1 || (wildcardCount === 1 && entries.length > 1)) {
       throw new ValidationError("* 通配符只能单独填写");
     }
-    if (wildcardCount === 0 && entries.some((id) => !/^[\w-]{3,64}$/.test(id))) {
+    if (wildcardCount === 0 && entries.some((id) => !isValidClientId(id))) {
       throw new ValidationError("appid 需为 3-64 位字母、数字、下划线或连字符，或填 * 表示通配");
     }
     allowedClientIds = wildcardCount === 1 || entries.length === 0 ? [] : [...new Set(entries)];

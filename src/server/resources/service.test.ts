@@ -96,6 +96,16 @@ describe("publishResource", () => {
       .rejects.toMatchObject({ name: "ValidationError" });
   });
 
+  it.each(['["*"]', '["app-a","*"]', '[" app-a "]', '[1]'])(
+    "拒绝读取非规范的 appid 存储值 %s",
+    async (storedValue) => {
+      const resource = await publishResource(env.DB, encEnv, input, headOk);
+      await env.DB.prepare("UPDATE resources SET allowed_client_ids_json = ? WHERE id = ?")
+        .bind(storedValue, resource.id).run();
+      await expect(getResourceBySlug(env.DB, resource.slug)).rejects.toThrow("资源跨 appid 配置数据无效");
+    },
+  );
+
   it("slug 冲突返回冲突错误", async () => {
     await publishResource(env.DB, encEnv, input, headOk);
     await expect(publishResource(env.DB, encEnv, input, headOk)).rejects.toBeInstanceOf(ConflictError);

@@ -42,13 +42,13 @@
 - 用户确认：未经确认（部署时需在 Logto 控制台创建 API Resource）。
 - 范围：阶段 2。
 
-### D6 Logto 角色注入：getCustomJwtClaims
+### D6 Access Token 角色来源
 
-- 内容：Access Token 中的角色需部署方在 Logto 配置 getCustomJwtClaims 注入（默认 roles 仅在 ID Token）；OIDC_ROLES_CLAIM 默认值与部署文档需说明此配置。
+- 默认从 `OIDC_ROLES_CLAIM` 指定的 Access Token 声明读取角色。使用 Logto 自定义 JWT 声明时，可用 `getCustomJwtClaims` 注入所需角色。
 - 原因：官方文档确认（TECH-VERIFICATION 第 12 项）。
 - 用户确认：未经确认。
-- 范围：阶段 2 配置文档。
-- **更新（2026-12-03，实际测试已确认）**：部署用户的 IDP 支持通过授权 scope 申请角色——scope 含 `roles` 时 IDP 直接在 Access Token 注入角色声明，无需 Custom JWT。默认 scope 改为 `openid profile roles`（`src/server/auth/config.ts`）；OIDC_SCOPES 仍可覆盖。getCustomJwtClaims 保留为通用部署方案。
+- 范围：Worker 角色解析与部署配置。
+- 使用 Logto API 权限的部署可通过 `OIDC_SCOPE_ROLES` 明确列出同名映射。只有角色声明路径缺失且 scope 已由签发方授予时才应用映射。管理员和资源访问使用同一解析结果。`OIDC_SCOPES` 用于申请权限，和 Worker 的授权映射分别配置。
 
 ### D7 签名算法白名单默认值：RS256,ES256,ES384
 
@@ -73,14 +73,14 @@
 ### D10 三项待确认需求获用户批准（2026-12-02）
 
 - 内容：#8 受限资源元数据未登录不可见（详情接口 404 语义）；#9 管理员自动拥有所有资源下载权限；#11 多角色任意匹配（OR）。
-- 机制备注（用户明确要求记录）：**管理员判定同样使用 roles**——已验证令牌角色（OIDC_ROLES_CLAIM 解析）与 Worker 环境变量 `OIDC_ADMIN_ROLES`（逗号分隔，部署者可配置角色名）取交集即管理员；实现位于 `src/server/auth/roles.ts` 的 `isAdmin()`，`AuthUser.isAdmin` 为派生字段。不得引入独立 admin 声明、硬编码角色名或前端判定。
+- 机制备注（用户明确要求记录）：**管理员判定同样使用 roles**——已验证令牌角色（按 D6 解析）与 Worker 环境变量 `OIDC_ADMIN_ROLES`（逗号分隔，部署者可配置角色名）取交集即管理员；实现位于 `src/server/auth/roles.ts` 的 `isAdmin()`，`AuthUser.isAdmin` 为派生字段。不得引入独立 admin 声明、硬编码角色名或前端判定。
 - 用户确认：**已确认**（阶段 4 计划审批时逐项确认；机制备注为用户后续补充要求）。
 - 风险：#8 会损失"引导登录"的详情页 UX（未登录用户看到资源不存在）；#9 管理员权限过大（集中于 access.ts 单点，未来可加开关）。
 - 范围：阶段 4+ 资源详情与下载。
 
 ### D11 资源发布跨 appid 访问控制（2026-12-03）
 
-- 内容：受限资源新增可选 `allowedClientIds` 配置（三态：`null` 未勾选 = 仅平台自身应用 `OIDC_CLIENT_ID` 的用户令牌可访问；`[]` 通配 = 本身份服务签发的任何应用用户令牌；非空数组 = appid 白名单）。与角色校验**双重条件**（均需满足）；M2M 机器令牌（client_credentials）一律拒绝；公开资源禁止配置（应用层校验）。UI 层 `*` 通配符存储时规范化为 `[]`。
+- 内容：受限资源新增可选 `allowedClientIds` 配置（三态：`null` 未勾选 = 仅平台自身应用 `OIDC_CLIENT_ID` 的用户令牌可访问；`[]` 通配 = 本身份服务签发的任何应用用户令牌；非空数组 = 在平台自身应用的基础上追加 appid 白名单）。与角色校验**双重条件**（均需满足）；M2M 机器令牌（client_credentials）一律拒绝；公开资源禁止配置（应用层校验）。UI 层 `*` 通配符存储时规范化为 `[]`。
 - 原因：平台定位为 App 更新包权限分发，需要按签发应用（appid）划分可获取更新包的程序化客户端；用户明确选择双重校验与仅用户令牌。
 - 用户确认：**已确认**（三态语义、双重校验、M2M 拒绝、未勾选仅本 app 均逐项确认）。
 - 范围：migration 0005、access.ts `clientAllowed`/`resolveAccess`、AuthUser.clientId、validate/service 序列化、管理后台表单、INTEGRATION.md。

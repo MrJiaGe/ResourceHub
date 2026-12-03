@@ -49,7 +49,7 @@
 | published_at | TEXT NULL | 首次成功上架时间，旧记录无法回填时为空 |
 | access_mode | TEXT | `public` 或 `restricted`，默认受限 |
 | permissions_json | TEXT | 角色字符串数组，受限且无可用角色时拒绝 |
-| allowed_client_ids_json | TEXT | 跨 appid 白名单三态：JSON `null` 未勾选（仅平台自身应用）；`[]` 通配（本身份服务任何应用）；字符串数组 = appid 白名单。角色校验始终要求，M2M 恒拒（0005） |
+| allowed_client_ids_json | TEXT | JSON `null` 仅允许平台自身应用，`[]` 通配，非空数组在平台自身应用之外追加允许的 appid。读取时校验数组成员，非规范值拒绝 |
 | cache_policy | TEXT | Worker 内部缓存策略，`public` 允许，`no-store` 和旧值 `private-no-store` 禁用 |
 | revision | INTEGER | 更新时递增，用于检测编辑冲突 |
 | created_at / updated_at | TEXT | 时间戳 |

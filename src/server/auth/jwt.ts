@@ -59,7 +59,7 @@ export function createTokenVerifier(jwksUri: string, fetchImpl?: (url: string, o
       payload,
       subPair: `${cfg.issuer}|${payload.sub}`,
       kind: isClient ? "client" : "user",
-      roles: isClient ? [] : resolveRoles(payload, cfg.rolesClaim),
+      roles: isClient ? [] : resolveRoles(payload, cfg.rolesClaim, cfg.scopeRoles),
     };
   };
 }

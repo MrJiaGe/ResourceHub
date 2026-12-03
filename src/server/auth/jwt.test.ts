@@ -14,6 +14,7 @@ const cfg: AuthConfig = {
   resource: AUDIENCE,
   scopes: "openid profile",
   rolesClaim: "roles",
+  scopeRoles: [],
   adminRoles: ["admin"],
   allowedAlgorithms: ["RS256", "ES384"],
   clockTolerance: 60,

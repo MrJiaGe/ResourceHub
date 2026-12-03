@@ -1,10 +1,10 @@
 import { applyD1Migrations, createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
-import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { exportJWK, generateKeyPair, SignJWT, type JWTPayload } from "jose";
 import { expect, it, vi } from "vitest";
 import app from "../index";
 import type { Env } from "../types";
 
-it("管理员发布受限资源后，有角色的用户可以取得永久链接并完成下载", async () => {
+it("管理员发布受限资源后，三个访问入口均按 appid 和角色授权", async () => {
   await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
   const site = "https://files.example.com";
   const issuer = "https://identity.example.com/oidc";
@@ -20,18 +20,23 @@ it("管理员发布受限资源后，有角色的用户可以取得永久链接�
     OIDC_CLIENT_ID: "web-client",
     OIDC_CLIENT_SECRET: "test-client-secret",
     OIDC_ADMIN_ROLES: "admin",
+    OIDC_SCOPE_ROLES: "admin",
     SESSION_SECRET: "test-session-secret",
     ENCRYPTION_KEY: "test-storage-key",
   };
 
   const keys = await generateKeyPair("RS256", { extractable: true });
   const jwk = { ...await exportJWK(keys.publicKey), kid: "workflow-key" };
-  const sign = (sub: string, roles: string[], clientId = "web-client") =>
-    new SignJWT({ roles, client_id: clientId }).setProtectedHeader({ alg: "RS256", typ: "at+jwt", kid: jwk.kid })
+  const sign = (sub: string, claims: JWTPayload, clientId = "web-client") =>
+    new SignJWT({ ...claims, client_id: clientId }).setProtectedHeader({ alg: "RS256", typ: "at+jwt", kid: jwk.kid })
       .setIssuer(issuer).setAudience(audience).setSubject(sub).setIssuedAt().setExpirationTime("5m").sign(keys.privateKey);
-  const [admin, reader, viewer, machine] = await Promise.all([
-    sign("admin-user", ["admin"]), sign("reader-user", ["reader"]), sign("viewer-user", ["viewer"]),
-    sign("service-client", ["admin", "reader"], "service-client"),
+  const [admin, reader, viewer, updater, nextUpdater, machine] = await Promise.all([
+    sign("admin-user", { scope: "profile admin" }),
+    sign("reader-user", { roles: ["reader"] }),
+    sign("viewer-user", { roles: ["viewer"], scope: "admin reader" }, "updater-app"),
+    sign("reader-user", { roles: ["reader"] }, "updater-app"),
+    sign("reader-user", { roles: ["reader"] }, "next-updater"),
+    sign("updater-app", { roles: ["admin", "reader"] }, "updater-app"),
   ]);
   let keyRequests = 0;
   const outbound = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -74,6 +79,7 @@ it("管理员发布受限资源后，有角色的用户可以取得永久链接�
     expect(creation.status).toBe(201);
     const { backend } = await creation.json() as { backend: { id: string } };
     const resourceInput = {
+      allowedClientIds: ["updater-app"],
       slug: "workflow-release", displayName: "Workflow release", fileName: "public-release.zip",
       backendId: backend.id, objectKey: "private-object.zip", permissions: ["reader"],
     };
@@ -81,17 +87,21 @@ it("管理员发布受限资源后，有角色的用户可以取得永久链接�
     expect(publication.status).toBe(201);
     const { resource } = await publication.json() as { resource: { id: string } };
     const infoPath = "/api/v1/resources/workflow-release";
+    const downloadPath = "/d/workflow-release";
     expect((await call(infoPath, undefined, undefined, "GET")).status).toBe(404);
     expect((await call(`${infoPath}/download`, viewer)).status).toBe(403);
     expect((await call(`${infoPath}/download`, machine)).status).toBe(403);
     expect((await call("/api/v1/admin/resources", machine, undefined, "GET")).status).toBe(403);
 
-    const descriptor = await call(`${infoPath}/download`, reader);
+    expect((await call(infoPath, reader, undefined, "GET")).status).toBe(200);
+    expect((await call(infoPath, updater, undefined, "GET")).status).toBe(200);
+    expect((await call(infoPath, nextUpdater, undefined, "GET")).status).toBe(403);
+    const descriptor = await call(`${infoPath}/download`, updater);
     expect(descriptor.status).toBe(200);
     const data = await descriptor.json() as { downloadUrl: string; authRequired: boolean };
     expect(data).toMatchObject({ downloadUrl: `${site}/d/workflow-release`, authRequired: true, fileName: "public-release.zip" });
     expect(JSON.stringify(data)).not.toContain("private-object.zip");
-    const download = await call(data.downloadUrl, reader, undefined, "GET");
+    const download = await call(data.downloadUrl, updater, undefined, "GET");
     expect(download.status).toBe(200);
     expect(download.headers.get("Cache-Control")).toBe("private, no-store");
     expect(download.headers.get("Content-Length")).toBe(String(content.length));
@@ -99,12 +109,22 @@ it("管理员发布受限资源后，有角色的用户可以取得永久链接�
     expect(new TextDecoder().decode(await download.arrayBuffer())).toBe(content);
     await waitOnExecutionContext(ctx);
 
-    const { permissions, ...metadataOnly } = resourceInput;
-    const update = await call(`/api/v1/admin/resources/${resource.id}`, admin, metadataOnly, "PUT");
+    const resourcePath = `/api/v1/admin/resources/${resource.id}`;
+    const newAccess = { ...resourceInput, allowedClientIds: ["next-updater"] };
+    const edit = await call(resourcePath, admin, newAccess, "PUT");
+    expect(edit.status).toBe(200);
+    expect(await edit.json()).toMatchObject({ resource: { allowedClientIds: ["next-updater"] } });
+    expect((await call(infoPath, updater, undefined, "GET")).status).toBe(403);
+    expect((await call(`${infoPath}/download`, updater)).status).toBe(403);
+    expect((await call(downloadPath, updater, undefined, "GET")).status).toBe(403);
+    expect((await call(`${infoPath}/download`, nextUpdater)).status).toBe(200);
+
+    const { permissions, ...metadataOnly } = newAccess;
+    const update = await call(resourcePath, admin, metadataOnly, "PUT");
     expect(update.status).toBe(400);
-    const revoke = await call(`/api/v1/admin/resources/${resource.id}`, admin, { ...resourceInput, permissions: ["replacement-role"] }, "PUT");
+    const revoke = await call(resourcePath, admin, { ...newAccess, permissions: ["replacement-role"] }, "PUT");
     expect(revoke.status).toBe(200);
-    expect((await call(data.downloadUrl, reader, undefined, "GET")).status).toBe(403);
+    expect((await call(downloadPath, nextUpdater, undefined, "GET")).status).toBe(403);
     expect(keyRequests).toBe(1);
   } finally {
     outbound.mockRestore();

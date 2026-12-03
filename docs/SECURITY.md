@@ -22,7 +22,7 @@
 | JWT Audience 混淆 | 严格校验 OIDC_AUDIENCE |
 | ID Token / Access Token 混用 | API 强制 RFC 9068 Access Token 类型、独立 Audience、exp、sub、client_id；登录回调校验用户主体和客户端一致 |
 | M2M 与用户身份混用 | 依赖可信 IdP 的 RFC 9068 主体约定或签发的凭据类型声明。机器身份无用户角色和管理权限，内部授权只允许访问公开资源 |
-| 角色伪造 | 仅解析 OIDC_ROLES_CLAIM 指定的可信路径；缺失/格式错误默认拒绝 |
+| 角色伪造 | 从已验证令牌解析 OIDC_ROLES_CLAIM 路径。仅在路径缺失且显式配置 OIDC_SCOPE_ROLES 时，使用已授予且命中白名单的 API scope |
 | 管理 API 越权 | 每个管理接口独立校验 OIDC_ADMIN_ROLES |
 | IDOR | 资源操作按权限表校验，不信任对象引用顺序 |
 | 路径/对象 Key 解析 | 规范化 Object Key，拒绝 `..`、绝对路径与编码绕过 |
