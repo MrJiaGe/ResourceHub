@@ -95,9 +95,9 @@ describe("resolveAccess（已确认规则）", () => {
     expect(d.kind).toBe("forbidden");
   });
 
-  it("跨 appid：通配置下第三方应用令牌角色匹配即放行", () => {
+  it("跨 appid：空数组通配，拒绝非规范的星号存储值", () => {
     expect(resolveAccess(restricted(["viewer"], []), otherUser, OWN_APP).allowed).toBe(true);
-    expect(resolveAccess(restricted(["viewer"], ["*"]), otherUser, OWN_APP).allowed).toBe(true);
+    expect(resolveAccess(restricted(["viewer"], ["*"]), otherUser, OWN_APP).allowed).toBe(false);
   });
 
   it("跨 appid：白名单命中放行、未命中拒绝（双重校验）", () => {
@@ -115,9 +115,10 @@ describe("resolveAccess（已确认规则）", () => {
     expect(resolveAccess(restricted(["viewer"], [OTHER_APP]), m2m, OWN_APP).allowed).toBe(false);
   });
 
-  it("ownClientId 缺失时 fail closed：仅通配置放行", () => {
+  it("平台应用标识缺失时，默认策略拒绝，显式名单与通配仍生效", () => {
     expect(resolveAccess(restricted(["viewer"], null), otherUser).allowed).toBe(false);
     expect(resolveAccess(restricted(["viewer"], []), otherUser).allowed).toBe(true);
+    expect(resolveAccess(restricted(["viewer"], [OTHER_APP]), otherUser).allowed).toBe(true);
   });
 
   it("旧形状资源（无 allowedClientIds 字段）按未勾选处理", () => {
