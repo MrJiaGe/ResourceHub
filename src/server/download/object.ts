@@ -48,8 +48,24 @@ export function objectResponseBody(source: Response): ReadableStream | null {
   const size = Number(length);
   if (!Number.isSafeInteger(size) || size === 0) return source.body;
   const stream = new FixedLengthStream(size);
-  // pipeTo 会把源流错误传播给响应；这里消费 Promise 的拒绝。
-  void source.body.pipeTo(stream.writable).catch(() => undefined);
+  // workerd 的 FixedLengthStream 之间需要显式转发，保持背压和取消语义。
+  const reader = source.body.getReader();
+  const writer = stream.writable.getWriter();
+  void (async () => {
+    try {
+      while (true) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        await writer.write(chunk.value);
+      }
+      await writer.close();
+    } catch (error) {
+      void reader.cancel(error).catch(() => undefined);
+      await writer.abort(error).catch(() => undefined);
+    } finally {
+      reader.releaseLock();
+    }
+  })();
   return stream.readable;
 }
 

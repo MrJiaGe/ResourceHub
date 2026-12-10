@@ -22,7 +22,7 @@ it("发布受限资源后分别校验 RH 角色和应用自己的 API 权限", a
     OIDC_ADMIN_ROLES: "admin",
     OIDC_SCOPE_ROLES: "admin",
     SESSION_SECRET: "test-session-secret",
-    ENCRYPTION_KEY: "test-storage-key",
+    ENCRYPTION_KEY: env.ENCRYPTION_KEY,
   };
 
   const keys = await generateKeyPair("RS256", { extractable: true });

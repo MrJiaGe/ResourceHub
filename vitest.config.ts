@@ -14,6 +14,8 @@ export default defineConfig({
           // “OIDC 未配置”状态，避免本地真实联调配置（.dev.vars）泄漏
           // 破坏 fail closed 场景测试（/login 503、登出本地重定向）
           OIDC_ISSUER: "",
+          // ctx.exports 的命名入口与联合测试使用同一套隔离凭据。
+          ENCRYPTION_KEY: "test-storage-key",
         },
       },
     }),
