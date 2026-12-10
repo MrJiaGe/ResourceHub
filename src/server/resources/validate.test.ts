@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { isValidSlug, validateResourceInput } from "./validate";
+import { isValidSlug } from "../../shared/slug";
+import { validateResourceInput } from "./validate";
 import { ValidationError } from "../s3/url";
 
 describe("isValidSlug", () => {
@@ -7,11 +8,21 @@ describe("isValidSlug", () => {
     expect(isValidSlug("launcher")).toBe(true);
     expect(isValidSlug("app-updater")).toBe(true);
     expect(isValidSlug("a1b")).toBe(true);
+    expect(isValidSlug("SDGB_A005_20260610180958_0.opt")).toBe(true);
+    expect(isValidSlug("A".repeat(64))).toBe(true);
   });
 
   it("拒绝不合规 slug", () => {
     expect(isValidSlug("ab")).toBe(false);
-    expect(isValidSlug("UPPER")).toBe(false);
+    expect(isValidSlug("A".repeat(65))).toBe(false);
+    expect(isValidSlug("build/file.opt")).toBe(false);
+    expect(isValidSlug("build\\file.opt")).toBe(false);
+    expect(isValidSlug("build%2Ffile.opt")).toBe(false);
+    expect(isValidSlug("file.opt?query")).toBe(false);
+    expect(isValidSlug("file.opt#fragment")).toBe(false);
+    expect(isValidSlug("..opt")).toBe(false);
+    expect(isValidSlug("file.")).toBe(false);
+    expect(isValidSlug("file.opt\n")).toBe(false);
     expect(isValidSlug("-start")).toBe(false);
     expect(isValidSlug("end-")).toBe(false);
     expect(isValidSlug("has space")).toBe(false);
@@ -40,7 +51,7 @@ describe("validateResourceInput", () => {
   });
 
   it("拒绝非法 slug / 空 displayName / 空 backendId", () => {
-    expect(() => validateResourceInput({ ...valid, slug: "BAD" })).toThrow(ValidationError);
+    expect(() => validateResourceInput({ ...valid, slug: "bad/slug" })).toThrow(ValidationError);
     expect(() => validateResourceInput({ ...valid, displayName: " " })).toThrow(ValidationError);
     expect(() => validateResourceInput({ ...valid, backendId: "" })).toThrow(ValidationError);
   });

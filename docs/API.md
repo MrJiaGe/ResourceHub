@@ -33,6 +33,8 @@
 
 ### POST /api/v1/resources/{slug}/download
 
+`slug` 按发布时的大小写精确匹配，支持文件名形式，例如 `SDGB_A005_20260610180958_0.opt`。规则见 [永久链接](REQUIREMENTS.md#7-永久链接)。
+
 `Authorization: Bearer <access_token>`。校验签名、Issuer、Audience、有效期及按资源配置的角色或应用 scope 后返回：
 
 ```json

@@ -16,6 +16,7 @@ import { formatDate, formatFileSize, joinRoleLines, parseRoleLines } from "../..
 import { navigate } from "../../router";
 import { ExternalApiAccessFields } from "./ExternalApiAccessFields";
 import type { ExternalApiAccess } from "../../../server/resources/types";
+import { isValidSlug, SLUG_FORMAT_HINT } from "../../../shared/slug";
 
 interface ResourceSummary {
   id: string;
@@ -98,9 +99,6 @@ function toCachePolicyOption(policy: string): "public" | "no-store" {
   return policy === "public" ? "public" : "no-store";
 }
 
-/** 与后端 validate.ts 的 isValidSlug 保持一致：3-64 位，首尾为小写字母或数字 */
-const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/;
-
 const PAGE_SIZE = 20;
 
 function ResourcesPageInner() {
@@ -153,9 +151,7 @@ function ResourcesPageInner() {
 
   /** 表单校验：返回错误文案，null 表示通过 */
   const validate = (form: ResourceForm, isCreate: boolean): string | null => {
-    if (isCreate && !SLUG_PATTERN.test(form.slug.trim())) {
-      return "Slug 需为 3-64 位小写字母、数字或连字符，且首尾为字母或数字";
-    }
+    if (isCreate && !isValidSlug(form.slug.trim())) return SLUG_FORMAT_HINT;
     if (!form.displayName.trim()) return "请填写展示名称";
     if (!form.backendId) return "请选择存储后端";
     if (!form.objectKey.trim()) return "请填写 S3 对象 Key";
@@ -274,7 +270,7 @@ function ResourcesPageInner() {
         <GlassCard>
           <h2>{editing.id === null ? t.admin.publish : t.admin.editResource}</h2>
           <div className="form-grid">
-            <Field label={t.admin.slug} hint={editing.id === null ? "/f/{slug} · /d/{slug}" : t.admin.slugImmutableHint}>
+            <Field label={t.admin.slug} hint={editing.id === null ? SLUG_FORMAT_HINT : t.admin.slugImmutableHint}>
               <input
                 type="text"
                 value={editing.form.slug}

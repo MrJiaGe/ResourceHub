@@ -1,5 +1,6 @@
 // 极简路由：popstate 监听 + navigate；无第三方路由库
 import { useSyncExternalStore } from "react";
+import { isValidSlug } from "../shared/slug";
 
 export type Route =
   | { name: "home" }
@@ -11,8 +12,10 @@ export type Route =
 
 export function matchRoute(pathname: string): Route {
   if (pathname === "/") return { name: "home" };
-  const f = /^\/f\/([a-z0-9][a-z0-9-]*)$/.exec(pathname);
-  if (f) return { name: "resource", slug: f[1] };
+  if (pathname.startsWith("/f/")) {
+    const slug = pathname.slice("/f/".length);
+    if (isValidSlug(slug)) return { name: "resource", slug };
+  }
   if (pathname === "/admin") return { name: "admin" };
   if (pathname === "/admin/backends") return { name: "adminBackends" };
   if (pathname === "/admin/resources") return { name: "adminResources" };

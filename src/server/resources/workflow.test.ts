@@ -146,15 +146,19 @@ it("发布受限资源后分别校验 RH 角色和应用自己的 API 权限", a
     const list = await call(templatePath, admin, undefined, "GET");
     expect(await list.json()).toEqual({ templates: [template] });
 
-    const mtResource = { ...resourceInput, slug: "mt-release", permissions: [], allowedClientIds: null, externalAccess };
+    const mtSlug = "SDGB_A005_20260610180958_0.opt";
+    const mtResource = { ...resourceInput, slug: mtSlug, permissions: [], allowedClientIds: null, externalAccess };
     const mtPublication = await call("/api/v1/admin/resources", admin, mtResource);
     expect(mtPublication.status).toBe(201);
     const mtRecord = (await mtPublication.json() as { resource: { id: string; accessMode: string } }).resource;
-    expect(mtRecord).toMatchObject({ accessMode: "restricted", externalAccess });
+    expect(mtRecord).toMatchObject({ slug: mtSlug, accessMode: "restricted", externalAccess });
     expect((await call(`${templatePath}/${template.id}`, admin, undefined, "DELETE")).status).toBe(200);
-    const mtLinkPath = "/api/v1/resources/mt-release/download";
-    const mtFilePath = "/d/mt-release";
-    expect((await call(mtLinkPath, mt)).status).toBe(200);
+    const mtLinkPath = `/api/v1/resources/${mtSlug}/download`;
+    const mtFilePath = `/d/${mtSlug}`;
+    const mtLink = await call(mtLinkPath, mt);
+    expect(mtLink.status).toBe(200);
+    expect(await mtLink.json()).toMatchObject({ slug: mtSlug, downloadUrl: `${site}${mtFilePath}` });
+    expect((await call(mtFilePath.toLowerCase(), mt, undefined, "GET")).status).toBe(404);
     const head = await call(mtFilePath, mt, undefined, "HEAD");
     expect(head.status).toBe(200);
     const file = await call(mtFilePath, mt, undefined, "GET");

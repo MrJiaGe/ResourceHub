@@ -1,11 +1,7 @@
 // 资源输入校验
+import { isValidSlug, SLUG_FORMAT_HINT } from "../../shared/slug";
 import { ValidationError, validateObjectKey } from "../s3/url";
 import type { AccessMode, ExternalApiAccess, ResourceInput } from "./types";
-
-/** Slug 是对外永久链接标识。 */
-export function isValidSlug(slug: unknown): slug is string {
-  return typeof slug === "string" && /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/.test(slug);
-}
 
 export function isValidClientId(value: unknown): value is string {
   return typeof value === "string" && /^[\w-]{3,64}$/.test(value);
@@ -42,7 +38,7 @@ export function validateResourceInput(
   allowedClientIds: string[] | null;
   externalAccess: ExternalApiAccess | null;
 } {
-  if (!isValidSlug(input.slug)) throw new ValidationError("slug 不合法（3-64 位小写字母/数字/连字符，首尾为字母或数字）");
+  if (!isValidSlug(input.slug)) throw new ValidationError(SLUG_FORMAT_HINT);
   requiredText(input.displayName, "displayName");
   requiredText(input.backendId, "backendId");
   validateObjectKey(input.objectKey);
