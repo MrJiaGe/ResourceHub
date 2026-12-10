@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 import app from "../index";
 import type { Env } from "../types";
 
-it("管理员发布受限资源后，三个访问入口均按 appid 和角色授权", async () => {
+it("发布受限资源后分别校验 RH 角色和应用自己的 API 权限", async () => {
   await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
   const site = "https://files.example.com";
   const issuer = "https://identity.example.com/oidc";
@@ -27,9 +27,9 @@ it("管理员发布受限资源后，三个访问入口均按 appid 和角色授
 
   const keys = await generateKeyPair("RS256", { extractable: true });
   const jwk = { ...await exportJWK(keys.publicKey), kid: "workflow-key" };
-  const sign = (sub: string, claims: JWTPayload, clientId = "web-client") =>
+  const sign = (sub: string, claims: JWTPayload, clientId = "web-client", target: string | string[] = audience) =>
     new SignJWT({ ...claims, client_id: clientId }).setProtectedHeader({ alg: "RS256", typ: "at+jwt", kid: jwk.kid })
-      .setIssuer(issuer).setAudience(audience).setSubject(sub).setIssuedAt().setExpirationTime("5m").sign(keys.privateKey);
+      .setIssuer(issuer).setAudience(target).setSubject(sub).setIssuedAt().setExpirationTime("5m").sign(keys.privateKey);
   const [admin, reader, viewer, updater, nextUpdater, machine] = await Promise.all([
     sign("admin-user", { scope: "profile admin" }),
     sign("reader-user", { roles: ["reader"] }),
@@ -125,6 +125,60 @@ it("管理员发布受限资源后，三个访问入口均按 appid 和角色授
     const revoke = await call(resourcePath, admin, { ...newAccess, permissions: ["replacement-role"] }, "PUT");
     expect(revoke.status).toBe(200);
     expect((await call(downloadPath, nextUpdater, undefined, "GET")).status).toBe(403);
+    const externalAccess = { audience: "https://mt.example.com/api", clientId: "mt-client", scope: "mt:read" };
+    const templatePath = "/api/v1/admin/access-templates";
+    const [mt, mtWrongClient, mtNoScope, mtMachine, mtWrongAudience, mtMultipleAudiences] = await Promise.all([
+      sign("mt-user", { scope: "admin mt:read" }, externalAccess.clientId, externalAccess.audience),
+      sign("mt-user", { scope: "mt:read" }, "other-client", externalAccess.audience),
+      sign("mt-user", { roles: ["admin", "mt:read"], scope: "mt:read-more" }, externalAccess.clientId, externalAccess.audience),
+      sign(externalAccess.clientId, { scope: "mt:read" }, externalAccess.clientId, externalAccess.audience),
+      sign("mt-user", { scope: "mt:read" }, externalAccess.clientId, "https://other.example.com/api"),
+      sign("mt-user", { scope: "mt:read" }, externalAccess.clientId, [externalAccess.audience, "https://other.example.com/api"]),
+    ]);
+    expect((await call(templatePath, mt, undefined, "GET")).status).toBe(401);
+    expect((await call("/api/v1/admin/resources", mt, undefined, "GET")).status).toBe(401);
+    expect((await call(templatePath, admin, { name: "MT", ...externalAccess, audience })).status).toBe(400);
+    const templateResponse = await call(templatePath, admin, { name: "MT", ...externalAccess });
+    expect(templateResponse.status).toBe(201);
+    const { template } = await templateResponse.json() as { template: typeof externalAccess & { id: string; name: string } };
+    expect(template).toMatchObject({ name: "MT", ...externalAccess });
+    expect((await call(templatePath, admin, { name: "MT", ...externalAccess })).status).toBe(409);
+    const list = await call(templatePath, admin, undefined, "GET");
+    expect(await list.json()).toEqual({ templates: [template] });
+
+    const mtResource = { ...resourceInput, slug: "mt-release", permissions: [], allowedClientIds: null, externalAccess };
+    const mtPublication = await call("/api/v1/admin/resources", admin, mtResource);
+    expect(mtPublication.status).toBe(201);
+    const mtRecord = (await mtPublication.json() as { resource: { id: string; accessMode: string } }).resource;
+    expect(mtRecord).toMatchObject({ accessMode: "restricted", externalAccess });
+    expect((await call(`${templatePath}/${template.id}`, admin, undefined, "DELETE")).status).toBe(200);
+    const mtLinkPath = "/api/v1/resources/mt-release/download";
+    const mtFilePath = "/d/mt-release";
+    expect((await call(mtLinkPath, mt)).status).toBe(200);
+    const head = await call(mtFilePath, mt, undefined, "HEAD");
+    expect(head.status).toBe(200);
+    const file = await call(mtFilePath, mt, undefined, "GET");
+    expect(file.status).toBe(200);
+    expect(await file.text()).toBe(content);
+    expect((await call(mtFilePath, undefined, undefined, "GET")).status).toBe(302);
+    for (const [token, status] of [
+      [mtWrongClient, 403], [mtNoScope, 403], [mtMachine, 403], [mtWrongAudience, 401], [mtMultipleAudiences, 403],
+    ] as const) {
+      expect((await call(mtLinkPath, token)).status).toBe(status);
+      expect((await call(mtFilePath, token, undefined, "GET")).status).toBe(status);
+    }
+    expect((await call(`${infoPath}/download`, mt)).status).toBe(401);
+    const publishedPath = `/api/v1/admin/resources/${mtRecord.id}/published`;
+    expect((await call(publishedPath, admin, { published: false }, "PATCH")).status).toBe(200);
+    expect((await call(mtFilePath, mt, undefined, "GET")).status).toBe(404);
+    expect((await call(publishedPath, admin, { published: true }, "PATCH")).status).toBe(200);
+    const updatedMt = await call(`/api/v1/admin/resources/${mtRecord.id}`, admin, {
+      ...mtResource, externalAccess: { ...externalAccess, scope: "mt:new-scope" },
+    }, "PUT");
+    expect(updatedMt.status).toBe(200);
+    expect((await call(mtLinkPath, mt)).status).toBe(403);
+    expect((await call(mtFilePath, mt, undefined, "GET")).status).toBe(403);
+    await waitOnExecutionContext(ctx);
     expect(keyRequests).toBe(1);
   } finally {
     outbound.mockRestore();

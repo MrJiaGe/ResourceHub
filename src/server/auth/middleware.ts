@@ -7,6 +7,7 @@ import { getTokenVerifier, TokenVerifyError, type VerifiedIdentity } from "./jwt
 import { getIdpContext, refreshTokens, type IdpContext } from "./oidc";
 import { getSession, updateSessionTokens } from "./session";
 import { isAdmin } from "./roles";
+import type { ExternalApiAccess } from "../resources/types";
 import type { AppEnv, AuthUser, Env } from "../types";
 
 export const SESSION_COOKIE = "rh_session";
@@ -14,14 +15,14 @@ export const SESSION_COOKIE = "rh_session";
 interface AuthContext {
   cfg: AuthConfig;
   idp: IdpContext;
-  verify: (token: string) => Promise<VerifiedIdentity>;
+  verify: (token: string, audience?: string | string[]) => Promise<VerifiedIdentity>;
 }
 
 async function resolveAuthContext(env: Env): Promise<AuthContext> {
   const cfg = getAuthConfig(env);
   const idp = await getIdpContext(cfg);
   const verifier = getTokenVerifier(idp.jwksUri);
-  return { cfg, idp, verify: (token) => verifier(token, cfg) };
+  return { cfg, idp, verify: (token, audience) => verifier(token, cfg, audience) };
 }
 
 export function readBearerToken(request: Request): string | null {
@@ -93,7 +94,28 @@ export async function authenticateRequest(env: Env, request: Request): Promise<A
   }
 }
 
-function serviceErrorResponse(c: Context<AppEnv>, error: unknown): Response {
+/** 只在取下载地址和传输文件时使用。应用 API 令牌不生成 RH 用户或管理员身份。 */
+export async function authenticateDownloadBearer(env: Env, token: string, rule: ExternalApiAccess) {
+  const { cfg, verify } = await resolveAuthContext(env);
+  try {
+    const identity = await verify(token, [cfg.audience, rule.audience]);
+    const { aud, client_id, scope } = identity.payload;
+    const audiences = Array.isArray(aud) ? aud : [aud];
+    if (audiences.includes(cfg.audience)) {
+      return { kind: "local", user: authenticatedIdentity(identity, cfg) } as const;
+    }
+    const allowed = audiences.length === 1 && audiences[0] === rule.audience &&
+      identity.kind === "user" && client_id === rule.clientId &&
+      typeof scope === "string" && scope.split(" ").includes(rule.scope);
+    return { kind: "external", allowed } as const;
+  } catch (error) {
+    if (!(error instanceof TokenVerifyError)) throw error;
+    console.warn("auth token rejected", error.code);
+    return null;
+  }
+}
+
+export function serviceErrorResponse(c: Context<AppEnv>, error: unknown): Response {
   if (error instanceof ConfigError) {
     return c.json({ error: { code: "config_error", message: error.message } }, 503);
   }
@@ -101,14 +123,14 @@ function serviceErrorResponse(c: Context<AppEnv>, error: unknown): Response {
   return c.json({ error: { code: "service_unavailable", message: "认证服务暂时不可用" } }, 503);
 }
 
-function unauthenticated(c: Context<AppEnv>, bearer: boolean): Response {
+export function unauthenticated(c: Context<AppEnv>, bearer: boolean): Response {
   if (bearer) c.header("WWW-Authenticate", "Bearer");
   return c.json({ error: { code: "unauthenticated", message: "认证无效或已过期" } }, 401);
 }
 
-function requireIdentity(mode: "session" | "bearer" | "either"): MiddlewareHandler<AppEnv> {
+function requireIdentity(mode: "session" | "either"): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
-    const useBearer = mode === "bearer" || (mode === "either" && c.req.raw.headers.has("Authorization"));
+    const useBearer = mode === "either" && c.req.raw.headers.has("Authorization");
     const credential = useBearer ? readBearerToken(c.req.raw) : getCookie(c, SESSION_COOKIE);
     if (!credential) return unauthenticated(c, useBearer);
     let user: AuthUser | null;
@@ -131,10 +153,6 @@ function requireIdentity(mode: "session" | "bearer" | "either"): MiddlewareHandl
 
 export function requireSession(): MiddlewareHandler<AppEnv> {
   return requireIdentity("session");
-}
-
-export function requireBearer(): MiddlewareHandler<AppEnv> {
-  return requireIdentity("bearer");
 }
 
 export function requireAnyAuth(): MiddlewareHandler<AppEnv> {

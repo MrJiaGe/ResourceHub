@@ -1,7 +1,7 @@
 // 资源元数据、发布状态和权限存于同一条 D1 记录。
 import { ConflictError, getBackendRecord, getS3Credentials, NotFoundError } from "../s3/service";
 import { headObject } from "../s3/client";
-import { isValidClientId, validateResourceInput } from "./validate";
+import { isValidClientId, isValidExternalApiAccess, validateResourceInput } from "./validate";
 import type { AccessMode, ResourceInput, ResourceSummary } from "./types";
 import type { Env } from "../types";
 
@@ -23,6 +23,7 @@ interface ResourceRow {
   access_mode: AccessMode;
   permissions_json: string;
   allowed_client_ids_json: string;
+  external_access_json: string;
   cache_policy: string;
   revision: number;
   created_at: string;
@@ -33,6 +34,10 @@ function rowToSummary(row: ResourceRow): ResourceSummary {
   const permissions: unknown = JSON.parse(row.permissions_json);
   if (!Array.isArray(permissions) || permissions.some((role) => typeof role !== "string" || !role.trim())) {
     throw new Error("资源角色数据无效");
+  }
+  const externalAccess: unknown = JSON.parse(row.external_access_json);
+  if (externalAccess !== null && (row.access_mode !== "restricted" || !isValidExternalApiAccess(externalAccess))) {
+    throw new Error("资源应用 API 授权数据无效");
   }
   return {
     id: row.id,
@@ -52,6 +57,7 @@ function rowToSummary(row: ResourceRow): ResourceSummary {
     accessMode: row.access_mode,
     permissions,
     allowedClientIds: parseAllowedClientIds(row.allowed_client_ids_json, row.access_mode),
+    externalAccess,
     cachePolicy: row.cache_policy,
     revision: row.revision,
     createdAt: row.created_at,
@@ -98,7 +104,8 @@ export async function publishResource(
   input: ResourceInput,
   fetchImpl?: typeof fetch,
 ): Promise<ResourceSummary> {
-  const { permissions, accessMode, cachePolicy, allowedClientIds } = validateResourceInput(input);
+  const { permissions, accessMode, cachePolicy, allowedClientIds, externalAccess } =
+    validateResourceInput(input, env.OIDC_AUDIENCE);
   const object = await readObject(db, env, input.backendId, input.objectKey, fetchImpl);
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
@@ -109,16 +116,16 @@ export async function publishResource(
       db.prepare(`INSERT INTO resources (
         id, slug, display_name, file_name, file_size, content_type, description, backend_id,
         object_key, object_version, version_label, sha256, published, published_at,
-        access_mode, permissions_json, allowed_client_ids_json, cache_policy, created_at, updated_at
+        access_mode, permissions_json, allowed_client_ids_json, external_access_json, cache_policy, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?,
         (SELECT id FROM s3_backends WHERE id = ? AND enabled = 1 AND revision = ?),
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .bind(
           id, input.slug, input.displayName.trim(), input.fileName?.trim() ?? `${input.slug}.download`,
           object.fileSize, object.contentType, input.description ?? "", input.backendId, object.backendRevision,
           input.objectKey, object.objectVersion, input.versionLabel ?? null, input.sha256?.toLowerCase() ?? null,
           published ? 1 : 0, published ? now : null, accessMode, JSON.stringify(permissions),
-          JSON.stringify(allowedClientIds ?? null), cachePolicy ?? "public", now, now,
+          JSON.stringify(allowedClientIds), JSON.stringify(externalAccess), cachePolicy ?? "public", now, now,
         ),
     ]);
   } catch (e) {
@@ -138,8 +145,11 @@ export async function updateResource(
   input: ResourceInput,
   fetchImpl?: typeof fetch,
 ): Promise<ResourceSummary> {
-  const { permissions, accessMode, cachePolicy, allowedClientIds } = validateResourceInput(input);
   const existing = await getResourceSummary(db, id);
+  const { permissions, accessMode, cachePolicy, allowedClientIds, externalAccess } = validateResourceInput({
+    ...input,
+    externalAccess: input.externalAccess === undefined ? existing.externalAccess : input.externalAccess,
+  }, env.OIDC_AUDIENCE);
   if (existing.slug !== input.slug) throw new ConflictError("永久链接的 slug 创建后不可修改");
   if (input.revision !== undefined && input.revision !== existing.revision) {
     throw new ConflictError("资源已变更，请重新加载后编辑");
@@ -151,13 +161,13 @@ export async function updateResource(
   const result = await db.prepare(`UPDATE resources SET
     display_name = ?, file_name = ?, file_size = ?, content_type = ?, description = ?, backend_id = ?,
     object_key = ?, object_version = ?, version_label = ?, sha256 = ?, access_mode = ?, permissions_json = ?,
-    allowed_client_ids_json = ?, cache_policy = ?, updated_at = ?, revision = revision + 1
+    allowed_client_ids_json = ?, external_access_json = ?, cache_policy = ?, updated_at = ?, revision = revision + 1
     WHERE id = ? AND revision = ?
     AND EXISTS (SELECT 1 FROM s3_backends WHERE id = ? AND enabled = 1 AND revision = ?)`)
     .bind(
       input.displayName.trim(), input.fileName?.trim() ?? existing.fileName, object.fileSize, object.contentType,
       input.description ?? "", input.backendId, input.objectKey, object.objectVersion, input.versionLabel ?? null,
-      sha256, accessMode, JSON.stringify(permissions), JSON.stringify(allowedClientIds ?? null),
+      sha256, accessMode, JSON.stringify(permissions), JSON.stringify(allowedClientIds), JSON.stringify(externalAccess),
       cachePolicy ?? existing.cachePolicy, new Date().toISOString(),
       id, existing.revision, input.backendId, object.backendRevision,
     ).run();
@@ -180,8 +190,8 @@ export async function setResourcePublished(
     if (result.meta.changes !== 1) throw new ConflictError("资源已变更，请重新加载");
     return getResourceSummary(db, id);
   }
-  if (existing.accessMode === "restricted" && existing.permissions.length === 0) {
-    throw new ConflictError("受限资源至少需要一个角色");
+  if (existing.accessMode === "restricted" && !existing.permissions.length && !existing.externalAccess) {
+    throw new ConflictError("受限资源至少需要一个角色或应用 API 授权");
   }
   const object = await readObject(db, env, existing.backendId, existing.objectKey, fetchImpl);
   const sha256 = samePublishedObject(existing, existing.backendId, existing.objectKey, object.objectVersion) ? existing.sha256 : null;

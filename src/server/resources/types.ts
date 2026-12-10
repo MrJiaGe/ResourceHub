@@ -1,6 +1,18 @@
 // 资源相关类型定义
 export type AccessMode = "public" | "restricted";
 
+/** 同一 OIDC Issuer 下，用应用自己的 API Access Token 授权下载。 */
+export interface ExternalApiAccess {
+  audience: string;
+  clientId: string;
+  scope: string;
+}
+
+export interface ExternalApiAccessTemplate extends ExternalApiAccess {
+  id: string;
+  name: string;
+}
+
 export interface ResourceInput {
   slug: string;
   displayName: string;
@@ -10,10 +22,11 @@ export interface ResourceInput {
   objectKey: string;
   versionLabel?: string;
   sha256?: string;
-  /** 必须显式提交角色数组，空数组表示公开。 */
+  /** 必须显式提交角色数组，仅在角色为空且未绑定应用 API 时公开。 */
   permissions: string[];
   /** 跨 appid 白名单：null = 仅本平台应用；[] = 本租户任何应用（通配）；非空数组 = 在平台自身应用之外追加允许的 appid。角色校验始终要求。 */
   allowedClientIds?: string[] | null;
+  externalAccess?: ExternalApiAccess | null;
   published?: boolean;
   /** Worker 内部缓存策略。旧值 private-no-store 与 no-store 等效。 */
   cachePolicy?: string;
@@ -38,6 +51,7 @@ export interface ResourceRecord {
   publishedAt: string | null;
   accessMode: AccessMode;
   allowedClientIds: string[] | null;
+  externalAccess: ExternalApiAccess | null;
   cachePolicy: string;
   revision: number;
   createdAt: string;

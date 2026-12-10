@@ -14,6 +14,8 @@ import {
 } from "../../components/ui";
 import { formatDate, formatFileSize, joinRoleLines, parseRoleLines } from "../../utils/format";
 import { navigate } from "../../router";
+import { ExternalApiAccessFields } from "./ExternalApiAccessFields";
+import type { ExternalApiAccess } from "../../../server/resources/types";
 
 interface ResourceSummary {
   id: string;
@@ -30,6 +32,7 @@ interface ResourceSummary {
   cachePolicy: string;
   permissions: string[];
   allowedClientIds: string[] | null;
+  externalAccess: ExternalApiAccess | null;
   accessMode: AccessMode;
   revision: number;
   updatedAt: string;
@@ -41,7 +44,6 @@ interface BackendOption {
   enabled: boolean;
 }
 
-/** 访问模式：公开（无需登录）或受限（至少一个 OIDC 角色） */
 type AccessMode = "public" | "restricted";
 
 interface ResourceForm {
@@ -59,6 +61,7 @@ interface ResourceForm {
   crossApp: boolean;
   /** 跨 appid 白名单（表单形态：每行一个 appid，可填 *） */
   clientIdsText: string;
+  externalAccess: ExternalApiAccess | null;
   accessMode: AccessMode;
   cachePolicy: string;
   published: boolean;
@@ -78,6 +81,7 @@ const emptyForm: ResourceForm = {
   rolesText: "",
   crossApp: false,
   clientIdsText: "",
+  externalAccess: null,
   accessMode: "public",
   cachePolicy: "public",
   published: true,
@@ -152,8 +156,12 @@ function ResourcesPageInner() {
     if (!form.displayName.trim()) return "请填写展示名称";
     if (!form.backendId) return "请选择存储后端";
     if (!form.objectKey.trim()) return "请填写 S3 对象 Key";
-    if (form.accessMode === "restricted" && parseRoleLines(form.rolesText).length === 0) {
-      return "受限资源至少需要一个访问角色";
+    if (form.accessMode === "restricted") {
+      const access = form.externalAccess;
+      if (!access && parseRoleLines(form.rolesText).length === 0) return t.admin.restrictedAccessRequired;
+      if (access && (!access.audience.trim() || !access.clientId.trim() || !access.scope.trim())) {
+        return t.admin.externalAccessInvalid;
+      }
     }
     if (form.crossApp && form.accessMode === "restricted") {
       const ids = parseRoleLines(form.clientIdsText);
@@ -194,6 +202,11 @@ function ResourcesPageInner() {
         sha256: form.sha256.trim() || undefined,
         permissions,
         allowedClientIds,
+        externalAccess: form.accessMode === "restricted" && form.externalAccess ? {
+          audience: form.externalAccess.audience.trim(),
+          clientId: form.externalAccess.clientId.trim(),
+          scope: form.externalAccess.scope.trim(),
+        } : null,
         cachePolicy: form.cachePolicy,
       };
       if (!isCreate && form.revision !== undefined) body.revision = form.revision;
@@ -329,6 +342,11 @@ function ResourcesPageInner() {
           </div>
           {editing.form.accessMode === "restricted" ? (
             <>
+              <ExternalApiAccessFields
+                key={editing.id ?? "new"}
+                value={editing.form.externalAccess}
+                onChange={(externalAccess) => patchForm({ externalAccess })}
+              />
               <Field label={t.admin.permissions} hint={t.admin.permissionsHint}>
                 <textarea
                   rows={4}
@@ -419,7 +437,7 @@ function ResourcesPageInner() {
                       {item.accessMode === "restricted"
                         ? item.permissions.length > 0
                           ? item.permissions.join("、")
-                          : t.admin.restrictedNoRoles
+                          : item.externalAccess ? t.admin.externalAccess : t.admin.restrictedNoRoles
                         : t.resource.publicBadge}
                       {item.accessMode === "restricted" && item.allowedClientIds !== null ? (
                         <>
@@ -455,6 +473,7 @@ function ResourcesPageInner() {
                                 clientIdsText: item.allowedClientIds !== null && item.allowedClientIds.length > 0
                                   ? joinRoleLines(item.allowedClientIds)
                                   : item.allowedClientIds !== null ? "*" : "",
+                                externalAccess: item.externalAccess,
                                 accessMode: item.accessMode === "restricted" || item.permissions.length > 0
                                   ? "restricted"
                                   : "public",

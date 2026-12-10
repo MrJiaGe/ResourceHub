@@ -48,8 +48,9 @@
 | published | INTEGER | 发布状态（1=已发布） |
 | published_at | TEXT NULL | 首次成功上架时间，旧记录无法回填时为空 |
 | access_mode | TEXT | `public` 或 `restricted`，默认受限 |
-| permissions_json | TEXT | 角色字符串数组，受限且无可用角色时拒绝 |
+| permissions_json | TEXT | RH 角色字符串数组 |
 | allowed_client_ids_json | TEXT | JSON `null` 仅允许平台自身应用，`[]` 通配，非空数组在平台自身应用之外追加允许的 appid。读取时校验数组成员，非规范值拒绝 |
+| external_access_json | TEXT | JSON `null` 或 `{ audience, clientId, scope }`，默认 `null` |
 | cache_policy | TEXT | Worker 内部缓存策略，`public` 允许，`no-store` 和旧值 `private-no-store` 禁用 |
 | revision | INTEGER | 更新时递增，用于检测编辑冲突 |
 | created_at / updated_at | TEXT | 时间戳 |
@@ -59,6 +60,10 @@
 ### resource_slugs — 永久链接标识
 
 `slug` 为主键。创建资源时在同一 D1 批次注册 Slug 并插入资源，删除资源时保留注册记录。权限数组与发布状态同存于 `resources`，更新和读取均使用同一条资源记录。
+
+### external_api_access_templates — 应用 API 授权模板
+
+保存唯一名称、ID、Audience、客户端 ID 和 scope。选择模板时表单复制配置，资源表与模板表没有引用关系。
 
 ### sessions — 浏览器登录会话
 

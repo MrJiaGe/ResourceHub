@@ -5,6 +5,7 @@ import type { AuthUser } from "../types";
 type AccessResource = Pick<ResourceSummary, "accessMode" | "permissions"> & {
   /** 缺省（undefined）视为未勾选，与 null 同义 */
   allowedClientIds?: string[] | null;
+  externalAccess?: ResourceSummary["externalAccess"];
 };
 
 /**
@@ -32,7 +33,7 @@ export function resolveAccess(
   if (resource.accessMode === "public" && resource.permissions.length === 0) {
     return { allowed: true, kind: "public" };
   }
-  if (resource.accessMode !== "restricted" || resource.permissions.length === 0) {
+  if (resource.accessMode !== "restricted" || (!resource.permissions.length && !resource.externalAccess)) {
     return { allowed: false, kind: "forbidden" };
   }
   if (!user) return { allowed: false, kind: "unauthenticated" };

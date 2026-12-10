@@ -127,9 +127,16 @@ Cookie 鉴权的写操作要求与 `SITE_URL` 一致的 `Origin`。有请求体�
 - 下载统计接口。
 - latest 版本链接与自动更新清单 API。
 
+### 应用 API 授权模板
+
+- `GET /api/v1/admin/access-templates` 返回 `{ templates }`。
+- `POST /api/v1/admin/access-templates` 接受 `{ name, audience, clientId, scope }`，成功返回 `201 { template }`。模板重名返回 `409`。
+- `DELETE /api/v1/admin/access-templates/{id}` 返回 `{ deleted: true }`。模板用于复制字段，资源直接持有授权配置。
+
 ### 发布与编辑字段
 
-- 创建和全量编辑均须显式发送 `permissions` 字符串数组。`[]` 表示公开，非空数组表示受限。遗漏或传 null 返回 400。
-- `allowedClientIds`（可选，跨 appid 放行）：省略或 `null` = 仅平台自身应用的用户令牌可参与访问校验；`[]` = 允许同一身份服务的任何应用；非空数组 = 在平台自身应用之外追加允许的 appid。`["*"]` 写入前规范化为 `[]`。全量编辑须带上要保留的值。公开资源禁止配置跨 appid 值（400）。受限资源始终校验角色，并拒绝 M2M 令牌。
+- 创建和全量编辑均须显式发送 `permissions` 字符串数组。`[]` 且未绑定 `externalAccess` 时为公开。非空数组或绑定应用 API 时为受限。遗漏或传 null 返回 400。
+- `allowedClientIds`（可选，跨 appid 放行）：省略或 `null` = 仅平台自身应用的用户令牌可参与访问校验；`[]` = 允许同一身份服务的任何应用；非空数组 = 在平台自身应用之外追加允许的 appid。`["*"]` 写入前规范化为 `[]`。全量编辑须带上要保留的值。公开资源禁止配置跨 appid 值（400）。该白名单作用于 RH Audience 的用户令牌，此授权路径要求角色或管理员身份。
+- `externalAccess` 接受 `{ audience, clientId, scope }` 或 `null`。应用 API 令牌须同时匹配这三个值，规则独立于 `permissions` 和 `allowedClientIds`。编辑省略该字段时保留既有规则，显式传 `null` 时删除。所有受限资源拒绝 M2M 令牌。
 - `fileName` 是独立的对外文件名。创建时省略则使用 `<slug>.download`，编辑时省略则保留当前值。Slug 创建后固定，删除后仍保留归属。
 - 后端须启用，成功的 HeadObject 须返回有效文件大小和 ETag。编辑和上架会重新读取对象元数据。内容版本变更时旧 SHA-256 会清除。编辑可携带上次读取的 `revision`，资源已变化时返回 409。

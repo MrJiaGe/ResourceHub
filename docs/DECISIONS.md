@@ -86,6 +86,13 @@
 - 范围：migration 0005、access.ts `clientAllowed`/`resolveAccess`、AuthUser.clientId、validate/service 序列化、管理后台表单、INTEGRATION.md。
 - 状态：实际测试已确认（172 项单测通过 + 本地 dev 浏览器实测）。
 
+### D12 复用原生应用 API Access Token（2026-12-10）
+
+- RH 的下载接口可作为指定应用 API 的下载入口。每条受限资源最多绑定一条 `{ audience, clientId, scope }`，其他资源的授权配置相互独立。
+- 沿用部署配置的可信 Issuer 和 JWKS。应用 Access Token 须为用户主体，且单一 `aud`、`client_id` 和已授予 scope 精确匹配。取链接、GET 和 HEAD 共用授权，管理与 RH 浏览器会话沿用 RH Audience。正式接入前应由应用方确认共享这项 API 权限的资源范围，令牌有效期内可在两个服务使用。
+- 管理后台支持从模板带入应用 API 授权，也支持手动填写。模板独立存储，选择模板会复制字段，已发布资源持有各自的权限快照。
+- 用户确认于本轮。新增 D1 migration `0006_external_api_access.sql`。
+
 ## 待用户确认事项（需求文档第 21 节 13 项 + 推荐）
 
 以下均**未经确认，不视为必须实现**；推荐方案仅为建议：

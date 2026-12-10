@@ -2,6 +2,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { ConfigError } from "../auth/config";
+import { createAccessTemplate, deleteAccessTemplate, listAccessTemplates } from "../resources/access-templates";
 import { requireAdmin, requireAnyAuth, readBearerToken } from "../auth/middleware";
 import { isTrustedBrowserOrigin } from "../auth/browser";
 import {
@@ -80,6 +81,7 @@ function readResourceInput(body: Record<string, unknown>): ResourceInput {
     sha256: body.sha256 as string | undefined,
     permissions: body.permissions as string[],
     allowedClientIds: body.allowedClientIds as string[] | null | undefined,
+    externalAccess: body.externalAccess as ResourceInput["externalAccess"],
     cachePolicy: body.cachePolicy as string | undefined,
   };
 }
@@ -174,6 +176,35 @@ adminRoute.delete("/backends/:id", async (c) => {
     return c.json({ deleted: true });
   } catch (e) {
     return errorResponse(c, e);
+  }
+});
+
+// ---- 应用 API 授权模板 ----
+
+adminRoute.get("/access-templates", async (c) => {
+  try {
+    return c.json({ templates: await listAccessTemplates(c.env.DB) });
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+adminRoute.post("/access-templates", async (c) => {
+  const body = await parseJsonBody(c);
+  if (!body) return errorResponse(c, new ValidationError("请求体不是合法 JSON 对象"));
+  try {
+    return c.json({ template: await createAccessTemplate(c.env.DB, body, c.env.OIDC_AUDIENCE) }, 201);
+  } catch (error) {
+    return errorResponse(c, error);
+  }
+});
+
+adminRoute.delete("/access-templates/:id", async (c) => {
+  try {
+    await deleteAccessTemplate(c.env.DB, c.req.param("id"));
+    return c.json({ deleted: true });
+  } catch (error) {
+    return errorResponse(c, error);
   }
 });
 

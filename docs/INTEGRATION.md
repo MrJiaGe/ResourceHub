@@ -12,7 +12,32 @@ Authorization: Bearer <ACCESS_TOKEN>
 
 **禁止将 Token 放入 URL 查询参数**（会经日志、浏览器历史与 Referer 泄露）。
 
-### 用户令牌（可访问受限资源）
+### 原生应用复用自己的 API Access Token
+
+以 MT 为例，MT 已通过 Logto 登录并从现有 API Resource 取得用户 JWT Access Token。RH 的资源管理员在发布表单选择「受限」并启用「应用 API 授权」，填写以下三项。也可以将三项保存为名字为 MT 的模板，发布下一份安装包时直接选择并按需调整。
+
+| 字段 | 示例 |
+|---|---|
+| 应用的 API Resource | `https://api.mt.example.com`，与 Token 的唯一 `aud` 一致 |
+| 应用的 App ID | `mt-client`，与 Token 的 `client_id` 一致 |
+| 应用的下载权限 | `mt:read`，使用 MT API 已授予用户且出现在 Token `scope` 中的权限 |
+
+仅按 MT 应用权限授权时，RH 角色列表可留空。MT 继续通过 SDK 获取其现有 API 的 Token，无需向 Logto 增加 RH API Resource 或 scope，也无需在 RH 配置 `OIDC_SCOPE_ROLES`。RH 验证部署指定的 Issuer、签名、期限和令牌类型。应用规则仅适用于申请下载地址和文件的 GET/HEAD 请求，浏览器登录、资源详情和管理接口按 RH Audience 工作。应用规则仍要求用户主体，拒绝 M2M Token。
+
+MT 用现有的 API Access Token 发起以下请求。每次文件请求及 Range 续传均用同种令牌重新校验。
+
+```bash
+curl --fail-with-body -X POST \
+  -H "Authorization: Bearer $MT_ACCESS_TOKEN" \
+  https://dl.wdtngzs.top/api/v1/resources/mt-update/download
+
+# 用接口 JSON 返回的 downloadUrl 下载
+curl --fail-with-body -o mt-update.zip \
+  -H "Authorization: Bearer $MT_ACCESS_TOKEN" \
+  https://dl.wdtngzs.top/d/mt-update
+```
+
+### 使用 RH 自身 Audience 的用户令牌
 
 通过你的 OIDC 身份提供商（如 Logto）签发的 Access Token：
 
@@ -37,7 +62,7 @@ Authorization: Bearer <ACCESS_TOKEN>
 
 Logto M2M 应用可通过 client credentials 获取令牌。**能力边界（如实声明）**：
 
-- M2M 令牌可通过程序化接口取得公开资源地址。管理接口及受限资源仅接受用户主体。
+- M2M 令牌可通过程序化接口使用面向 RH 的令牌取得公开资源地址。管理接口及受限资源仅接受用户主体。
 - IdP 须让客户端凭据令牌使用 `sub == client_id`，或为其签发 `grant_type=client_credentials` 或 `gty=client-credentials` 声明。Logto 使用客户端标识作为 M2M 主体。
 
 ## 调用流程

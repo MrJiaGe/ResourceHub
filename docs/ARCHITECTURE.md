@@ -41,6 +41,7 @@
 
 - 浏览器：openid-client v6 完成 Discovery（校验 Issuer 与配置一致）+ Authorization Code + PKCE（S256，state/nonce）；会话为 D1 服务端会话（D2），Cookie 仅含随机会话 ID。
 - API：按 JWKS URI 复用 jose 验签器。验证 RFC 9068 Access Token 类型、算法、Issuer、独立 Audience、有效期、Subject、客户端、角色及 nbf。机器主体只允许访问公开资源。
+- 下载路由可选择资源记录中显式绑定的应用 Audience。应用 JWT 校验沿用同一 Issuer、JWKS 和算法规则，下载权限独立于 RH 身份，详见 D12。
 - Logto 约束（D5/D6）：授权、换码和刷新传递同一 API Resource。回调在写会话前验证 Access Token 的用户主体和客户端与本次登录匹配。角色经 getCustomJwtClaims 注入 Access Token。
 - 用户唯一身份：issuer + subject（idp_sub_pair）。
 - **管理员判定**：与普通角色同一机制——从已验证令牌的角色声明（OIDC_ROLES_CLAIM）解析出的角色，与部署环境变量 `OIDC_ADMIN_ROLES`（逗号分隔，可配置多个）取交集即视为管理员；不存在独立的 admin 声明或硬编码角色名。`AuthUser.isAdmin` 为服务端派生字段，不来自令牌直接读取。

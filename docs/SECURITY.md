@@ -19,11 +19,11 @@
 | SSRF（S3 Endpoint 配置） | 仅 HTTPS，拒绝 IP 字面量、局域网名称及 URL 用户信息。可通过 S3_ALLOWED_HOSTS 将基础 Endpoint 限于可信存储域名，每次回源校验并拒绝重定向。URL 校验无法限制 DNS 最终解析地址 |
 | SQL 注入 | D1 参数化查询，禁止字符串拼接 SQL |
 | JWT 签名算法混淆 | 仅接受 OIDC_ALLOWED_ALGORITHMS 白名单（默认 RS256/ES256），拒绝 none 与 HS 混淆 |
-| JWT Audience 混淆 | 严格校验 OIDC_AUDIENCE |
+| JWT Audience 混淆 | RH 管理与会话使用 `OIDC_AUDIENCE`。下载可按资源显式绑定独立应用 API Audience，应用令牌只可匹配一个独立 Audience，同时校验同一 Issuer、指定 `client_id` 和确切 scope |
 | ID Token / Access Token 混用 | API 强制 RFC 9068 Access Token 类型、独立 Audience、exp、sub、client_id；登录回调校验用户主体和客户端一致 |
 | M2M 与用户身份混用 | 依赖可信 IdP 的 RFC 9068 主体约定或签发的凭据类型声明。机器身份无用户角色和管理权限，内部授权只允许访问公开资源 |
 | 角色伪造 | 从已验证令牌解析 OIDC_ROLES_CLAIM 路径。仅在路径缺失且显式配置 OIDC_SCOPE_ROLES 时，使用已授予且命中白名单的 API scope |
-| 管理 API 越权 | 每个管理接口独立校验 OIDC_ADMIN_ROLES |
+| 管理 API 越权 | 每个管理接口独立校验 RH Audience 和 `OIDC_ADMIN_ROLES`。应用 API 下载规则不产生 RH 身份或管理角色 |
 | IDOR | 资源操作按权限表校验，不信任对象引用顺序 |
 | 路径/对象 Key 解析 | 规范化 Object Key，拒绝 `..`、绝对路径与编码绕过 |
 | 缓存绕过鉴权 | 下载流水线固定顺序：鉴权 → 查缓存（engine.ts 步骤保证）；下架/停用后端在缓存查询之前拒绝 |

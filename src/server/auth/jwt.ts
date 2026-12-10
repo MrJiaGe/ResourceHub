@@ -32,13 +32,17 @@ export function createTokenVerifier(jwksUri: string, fetchImpl?: (url: string, o
   const options = fetchImpl ? { [joseCustomFetch]: fetchImpl } : undefined;
   const jwks = createRemoteJWKSet(new URL(jwksUri), options);
 
-  return async function verifyAccessToken(token: string, cfg: AuthConfig): Promise<VerifiedIdentity> {
+  return async function verifyAccessToken(
+    token: string,
+    cfg: AuthConfig,
+    audience: string | string[] = cfg.audience,
+  ): Promise<VerifiedIdentity> {
     let payload: JWTPayload;
     try {
       ({ payload } = await jwtVerify(token, jwks, {
         typ: "at+jwt",
         issuer: cfg.issuer,
-        audience: cfg.audience,
+        audience,
         algorithms: cfg.allowedAlgorithms,
         requiredClaims: ["exp", "sub", "client_id"],
         clockTolerance: cfg.clockTolerance,

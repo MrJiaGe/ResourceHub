@@ -1,9 +1,9 @@
 import { Hono } from "hono";
 import { ConfigError, getAuthConfig } from "../auth/config";
-import { authenticateRequest, requireBearer } from "../auth/middleware";
+import { authenticateRequest, readBearerToken, serviceErrorResponse, unauthenticated } from "../auth/middleware";
+import { authorizeDownload } from "../download/access";
 import { getPublicResource } from "../resources/public";
 import { getResourceBySlug } from "../resources/service";
-import { resolveAccess } from "../resources/access";
 import { parseObjectETag } from "../s3/client";
 import { isBackendEnabled } from "../s3/service";
 import type { AppEnv } from "../types";
@@ -37,12 +37,19 @@ publicResourceRoute.get("/:slug", async (c) => {
 });
 
 /** 验证 Bearer 并返回 Worker 永久地址。访问地址时重新授权。 */
-publicResourceRoute.post("/:slug/download", requireBearer(), async (c) => {
+publicResourceRoute.post("/:slug/download", async (c) => {
+  if (!readBearerToken(c.req.raw)) return unauthenticated(c, true);
   const record = await getResourceBySlug(c.env.DB, c.req.param("slug"));
+  let access;
+  try {
+    access = await authorizeDownload(c.env, c.req.raw, record?.published ? record : null);
+  } catch (error) {
+    return serviceErrorResponse(c, error);
+  }
+  if (access.kind === "unauthenticated") return unauthenticated(c, true);
   if (!record?.published) {
     return c.json({ error: { code: "not_found", message: "资源不存在" } }, 404);
   }
-  const access = resolveAccess(record, c.get("user"), getAuthConfig(c.env).clientId);
   if (!access.allowed) {
     return c.json({ error: { code: "forbidden", message: "无权访问该资源" } }, 403);
   }
