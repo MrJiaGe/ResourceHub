@@ -57,7 +57,7 @@ GET/HEAD /d/{slug}
  5. 流式转发，仅保留白名单响应头，对外发送 private, no-store
 ```
 
-- `DownloadCache` 是同一 Worker 的命名内部入口。Wrangler 仅通过 `exports.DownloadCache.cache.enabled` 为该入口启用 Workers Cache。默认入口每次执行下载鉴权和状态检查。Cloudflare 先查边缘缓存，未命中再查上层缓存。
+- `DownloadCache` 是同一 Worker 的命名内部入口。Wrangler 仅通过 `exports.DownloadCache.cache.enabled` 为该入口启用 Workers Cache。默认入口每次执行下载鉴权和状态检查。Cloudflare 先查边缘缓存，未命中再查上层缓存。缓存过期后必须重新验证，回源异常时返回错误。
 - 内部缓存按资源 ID、资源修订号、发布 ETag 和后端修订号隔离。内部请求由服务器从已授权状态构造，不携带客户端会话或 Token。仅完整 `200`、长度有效且未超限、无 `Content-Encoding`、`Set-Cookie` 或 `Content-Range` 的内部响应可以设置允许缓存的 `Cache-Control`。凭据和上游标识头不进入缓存。
 - HEAD、`cachePolicy` 禁用缓存、已知超限对象，以及有效 Range 与 `If-None-Match` 或 `If-Modified-Since` 同时出现时，直接流式回源。请求含 `If-Range` 时，只在匹配强 ETag 的情况下发送部分响应。HEAD 回源校验同一发布 ETag。
 - 合格 Range 交由 Workers Cache 从完整响应生成 206 或 416。冷缓存可能向 S3 读取完整文件。内部入口若收到 Range 可直通 S3。若平台移除了 Range 并返回可识别的不可缓存完整响应，对外入口按原 Range 再回源，文件响应仍标记 `MISS`。部分响应不入缓存。

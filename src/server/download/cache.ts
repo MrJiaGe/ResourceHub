@@ -30,7 +30,7 @@ export function cacheDownloadResponse(upstream: Response, configuredTtl?: string
   const ttl = Number(configuredTtl);
   const headers = objectResponseHeaders(upstream.headers, upstream.status);
   headers.set("Cache-Control", canStore
-    ? `public, max-age=${Number.isSafeInteger(ttl) && ttl > 0 ? ttl : DEFAULT_CACHE_TTL_SECONDS}`
+    ? `public, max-age=${Number.isSafeInteger(ttl) && ttl > 0 ? ttl : DEFAULT_CACHE_TTL_SECONDS}, must-revalidate`
     : NO_STORE);
   return new Response(objectResponseBody(upstream), { status: upstream.status, headers, encodeBody: "manual" });
 }

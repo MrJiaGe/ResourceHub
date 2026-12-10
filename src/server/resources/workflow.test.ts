@@ -22,7 +22,6 @@ it("发布受限资源后分别校验 RH 角色和应用自己的 API 权限", a
     OIDC_ADMIN_ROLES: "admin",
     OIDC_SCOPE_ROLES: "admin",
     SESSION_SECRET: "test-session-secret",
-    ENCRYPTION_KEY: env.ENCRYPTION_KEY,
   };
 
   const keys = await generateKeyPair("RS256", { extractable: true });
@@ -104,6 +103,7 @@ it("发布受限资源后分别校验 RH 角色和应用自己的 API 权限", a
     const download = await call(data.downloadUrl, updater, undefined, "GET");
     expect(download.status).toBe(200);
     expect(download.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(download.headers.get("X-ResourceHub-Cache")).toBe("MISS");
     expect(download.headers.get("Content-Length")).toBe(String(content.length));
     expect(download.headers.get("X-Amz-Request-Id")).toBeNull();
     expect(new TextDecoder().decode(await download.arrayBuffer())).toBe(content);

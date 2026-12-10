@@ -11,7 +11,7 @@ describe("Workers Cache 内部响应", () => {
       "Content-Length": "11", "Content-Type": "application/zip", ETag: '"e1"',
       "x-amz-internal": "storage", "CF-Cache-Status": "HIT", "Cache-Control": "public, max-age=99999999",
     }), "60");
-    expect(response.headers.get("Cache-Control")).toBe("public, max-age=60");
+    expect(response.headers.get("Cache-Control")).toBe("public, max-age=60, must-revalidate");
     expect(response.headers.get("Content-Length")).toBe("11");
     expect(response.headers.get("ETag")).toBe('"e1"');
     expect(response.headers.has("x-amz-internal")).toBe(false);
