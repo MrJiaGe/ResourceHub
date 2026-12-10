@@ -1,131 +1,136 @@
-# 程序化客户端集成指南
+# ResourceHub 应用下载对接指南
 
-面向通过 API 自动获取下载地址的应用程序（下载器、更新器、脚本等）。所有示例假设站点地址为 `https://download.example.com`，实际以部署配置为准。
+生产服务地址为 `https://dl.wdtngzs.top`。本指南以原生应用 MT 下载受限更新包为例。文中的 `mt-update`、`https://api.mt.example.com`、`mt-client` 和 `mt:read` 均为示例值，请换成实际发布配置。
 
-## 认证方式
+## 1. RH 管理员发布资源
 
-ResourceHub 只接受 **JWT Access Token（RFC 9068，`typ=at+jwt`）**，不接受用户名密码或签名 URL。令牌通过请求头传递：
+在 RH 后台打开资源列表并选择「发布资源」，填写存储后端、对象路径和资源 Slug。选择「受限（需身份授权）」，启用「应用 API 授权」，填写下列配置。
 
-```
-Authorization: Bearer <ACCESS_TOKEN>
-```
+| RH 表单字段 | 示例 | 与 MT 的对应关系 |
+|---|---|---|
+| Slug | `mt-update` | 管理员提供给 MT 的资源标识，创建后固定 |
+| 应用的 API Resource | `https://api.mt.example.com` | MT 现有 API 的 Resource 标识，与 JWT 的唯一 `aud` 精确匹配 |
+| 应用的 App ID | `mt-client` | MT 在 Logto 的应用 ID，与 JWT 的 `client_id` 精确匹配 |
+| 应用的下载权限（scope） | `mt:read` | MT API 已授予目标用户的权限，与 JWT `scope` 中的一项精确匹配 |
 
-**禁止将 Token 放入 URL 查询参数**（会经日志、浏览器历史与 Referer 泄露）。
+每条资源可配置一组应用 API 授权。管理员可手动填写，也可将应用的三个授权字段保存为模板，下次发布时选中模板即可带入。每条资源保存自己的授权配置。仅按应用 API 权限授权时，RH 角色可留空，应用侧继续沿用现有的 API Resource 和权限配置。
 
-### 原生应用复用自己的 API Access Token
+发布后，将 **RH 站点地址和 Slug** 提供给应用开发者。若客户端用接口响应检测更新，发布时应填写版本号，填写 SHA-256 后客户端也可用它核验文件完整性。
 
-以 MT 为例，MT 已通过 Logto 登录并从现有 API Resource 取得用户 JWT Access Token。RH 的资源管理员在发布表单选择「受限」并启用「应用 API 授权」，填写以下三项。也可以将三项保存为名字为 MT 的模板，发布下一份安装包时直接选择并按需调整。
+## 2. MT 取得自己的 API Access Token
 
-| 字段 | 示例 |
+MT 按现有 Logto 登录流程，从原有的 API Resource 获取**当前用户的 JWT Access Token**。如果用户已经登录且该 Token 仍有效，可直接复用。MT 与 RH 须使用同一 OIDC Issuer。
+
+| JWT 项 | 要求 |
 |---|---|
-| 应用的 API Resource | `https://api.mt.example.com`，与 Token 的唯一 `aud` 一致 |
-| 应用的 App ID | `mt-client`，与 Token 的 `client_id` 一致 |
-| 应用的下载权限 | `mt:read`，使用 MT API 已授予用户且出现在 Token `scope` 中的权限 |
+| `typ` | JWT 的 JOSE 头标记 Access Token 类型为 `at+jwt` |
+| `iss`、签名、`exp` | 由 RH 配置的 OIDC Issuer 签发，签名可验证且在有效期内。若令牌有 `nbf`，也要满足其生效时间 |
+| `aud` | 唯一受众为 MT 自己的 API Resource |
+| `sub`、`client_id` | `sub` 为用户主体，`client_id` 为 MT 的 App ID |
+| `scope` | 空格分隔的已授予权限，包含资源绑定的完整 scope，例如 `mt:read` |
 
-仅按 MT 应用权限授权时，RH 角色列表可留空。MT 继续通过 SDK 获取其现有 API 的 Token，无需向 Logto 增加 RH API Resource 或 scope，也无需在 RH 配置 `OIDC_SCOPE_ROLES`。RH 验证部署指定的 Issuer、签名、期限和令牌类型。应用规则仅适用于申请下载地址和文件的 GET/HEAD 请求，浏览器登录、资源详情和管理接口按 RH Audience 工作。应用规则仍要求用户主体，拒绝 M2M Token。
+应用必须发送用户 Access Token。ID Token、Refresh Token 和 `client_credentials` 取得的 M2M Token 均无法用于此受限下载路径。Token 放在 `Authorization` 请求头中，并从日志和错误报告中移除。
 
-MT 用现有的 API Access Token 发起以下请求。每次文件请求及 Range 续传均用同种令牌重新校验。
+## 3. 申请下载地址并下载
 
-```bash
-curl --fail-with-body -X POST \
-  -H "Authorization: Bearer $MT_ACCESS_TOKEN" \
-  https://dl.wdtngzs.top/api/v1/resources/mt-update/download
+### 申请下载地址
 
-# 用接口 JSON 返回的 downloadUrl 下载
-curl --fail-with-body -o mt-update.zip \
-  -H "Authorization: Bearer $MT_ACCESS_TOKEN" \
-  https://dl.wdtngzs.top/d/mt-update
+```http
+POST /api/v1/resources/mt-update/download HTTP/1.1
+Host: dl.wdtngzs.top
+Authorization: Bearer <MT_API_ACCESS_TOKEN>
 ```
 
-### 使用 RH 自身 Audience 的用户令牌
-
-通过你的 OIDC 身份提供商（如 Logto）签发的 Access Token：
-
-- 向 Logto 请求授权、换码和刷新时都携带同一个 **API Resource**。令牌必须包含 `exp`、`sub`、`client_id`，Audience 必须匹配部署配置的独立 API Resource。
-- 受限资源要求特定角色：角色由 IDP 管理员配置并注入 Access Token（如 Logto 的 getCustomJwtClaims，或在 `OIDC_SCOPE_ROLES` 中将 Logto API 权限映射为同名角色）；任意匹配一个所需角色即可访问。
-- **应用（appid）校验**：受限资源可由管理员配置"跨 appid 放行"（见下）。未配置时仅部署站点自身应用（`OIDC_CLIENT_ID`）签发的令牌可访问受限资源；第三方应用（如你的更新器 App）签发的令牌会被拒绝，除非该资源勾选了跨 appid 且你的应用 appid 在白名单内或资源配置为通配。
-
-### 跨 appid 放行（由资源管理员配置）
-
-受限资源可单独配置允许的签发应用（client_id）白名单：
-
-| 资源配置 | 允许访问的令牌 |
-|---|---|
-| 未勾选跨 appid（默认） | 仅平台自身应用的**用户令牌** |
-| 勾选且填写 appid 列表 | 平台自身应用和列表内应用的**用户令牌** |
-| 勾选且填写 `*` 或留空 | 本身份服务签发的**任何应用**的用户令牌 |
-
-- 配置跨 appid 不免除角色要求：令牌仍须满足资源的角色配置（或为管理员）。
-- 受限资源的三种配置均拒绝 M2M 机器令牌（`client_credentials`）。
-
-### M2M 令牌（机器对机器）
-
-Logto M2M 应用可通过 client credentials 获取令牌。**能力边界（如实声明）**：
-
-- M2M 令牌可通过程序化接口使用面向 RH 的令牌取得公开资源地址。管理接口及受限资源仅接受用户主体。
-- IdP 须让客户端凭据令牌使用 `sub == client_id`，或为其签发 `grant_type=client_credentials` 或 `gty=client-credentials` 声明。Logto 使用客户端标识作为 M2M 主体。
-
-## 调用流程
-
-### 1. 获取下载地址
-
-```
-POST /api/v1/resources/{slug}/download
-Authorization: Bearer <ACCESS_TOKEN>
-```
-
-响应：
+请求无需请求体。成功返回 `200 OK` 和 JSON。
 
 ```json
 {
-  "slug": "launcher",
-  "name": "Launcher",
-  "fileName": "launcher.zip",
+  "slug": "mt-update",
+  "name": "MT 更新包",
+  "fileName": "mt-update.zip",
   "fileSize": 123456,
-  "version": "1.0.0",
-  "sha256": "（如已配置）",
-  "downloadUrl": "https://download.example.com/d/launcher",
+  "version": "1.2.0",
+  "downloadUrl": "https://dl.wdtngzs.top/d/mt-update",
   "authRequired": true
 }
 ```
 
-- `downloadUrl` 始终指向 ResourceHub 自身（永不指向真实 S3 地址）。
-- `authRequired: true` 时，下载该地址必须继续携带 `Authorization` 头；`false` 时可匿名下载。
+| 响应字段 | 用途 |
+|---|---|
+| `slug`、`name` | 资源标识和展示名称 |
+| `fileName`、`fileSize` | 建议文件名和字节数 |
+| `version`、`sha256` | 可选字段，仅在发布时填写后返回。`sha256` 为 64 位十六进制字符串 |
+| `downloadUrl` | RH 返回的文件地址。客户端使用返回值发起文件请求 |
+| `authRequired` | 为 `true` 时，请求文件必须继续携带有效的应用 API Access Token |
 
-### 2. 下载文件
+### 请求文件
 
-```bash
-# 公开资源或 authRequired=false
-curl -L -O https://download.example.com/d/launcher
-
-# 受限资源（authRequired=true）
-curl -L -O -H "Authorization: Bearer <ACCESS_TOKEN>" https://download.example.com/d/launcher
+```http
+GET /d/mt-update HTTP/1.1
+Host: dl.wdtngzs.top
+Authorization: Bearer <MT_API_ACCESS_TOKEN>
 ```
 
-### 3. 断点续传 / 多线程下载
+正常下载返回 `200` 和文件流。也可使用 `HEAD` 获取响应头，每次请求均按资源的当前配置鉴权。`downloadUrl` 可重复使用，访问权限随资源发布状态和 Token 有效期变化。文件经 RH 流式返回，地址指向 RH 的下载端点。
 
-`/d/{slug}` 支持 HTTP Range（206/416），标准下载器（wget -c、aria2 等）可直接使用：
+### PowerShell 示例
 
-```bash
-curl -L -C - -H "Authorization: Bearer <ACCESS_TOKEN>" -o launcher.zip https://download.example.com/d/launcher
+下例假设调用环境已设置 `MT_ACCESS_TOKEN`。下载地址需属于已配置的 RH HTTPS 源，客户端拿到文件并通过可选 SHA-256 核验后才发布本地成品。
+
+```powershell
+$rhBase = [uri]'https://dl.wdtngzs.top'
+$slug = 'mt-update'
+if ([string]::IsNullOrWhiteSpace($env:MT_ACCESS_TOKEN)) {
+    throw '缺少 MT 用户 API Access Token'
+}
+$auth = @{ Authorization = "Bearer $($env:MT_ACCESS_TOKEN)" }
+$requestUri = [uri]::new($rhBase, "/api/v1/resources/$slug/download")
+$release = Invoke-RestMethod -Uri $requestUri -Method Post -Headers $auth `
+    -MaximumRedirection 0 -ErrorAction Stop
+
+$fileUri = [uri]$release.downloadUrl
+if (!$fileUri.IsAbsoluteUri -or $fileUri.Scheme -ne 'https' -or
+    $fileUri.Authority -ne $rhBase.Authority -or $fileUri.UserInfo) {
+    throw '下载地址不属于配置的 RH 站点'
+}
+$downloadHeaders = @{}
+if ($release.authRequired) { $downloadHeaders = $auth }
+$partialPath = 'mt-update.zip.part'
+Invoke-WebRequest -Uri $fileUri -Headers $downloadHeaders -OutFile $partialPath `
+    -MaximumRedirection 0 -ErrorAction Stop
+if ($release.sha256 -and (Get-FileHash -LiteralPath $partialPath -Algorithm SHA256).Hash -ine $release.sha256) {
+    throw '文件 SHA-256 校验失败'
+}
+Move-Item -LiteralPath $partialPath -Destination 'mt-update.zip' -Force -ErrorAction Stop
 ```
 
-注意：每个 Range 并发请求独立计入平台请求额度；下载地址是永久链接，但权限规则实时生效——下架或权限变更后请求将被拒绝。
+## 4. 断点续传
 
-## 错误码
+客户端下载时可保存 RH 响应的强 `ETag`。续传时每个请求携带 `Authorization`，同时发送 `Range: bytes=<已写入字节数>-` 和 `If-Range: <已保存的强 ETag>`。
 
-| 状态码 | 含义 | 处理建议 |
-|---|---|---|
-| 401 | 未认证 / 令牌无效或过期 | 刷新令牌后重试；确认授权请求携带了 API Resource |
-| 403 | 已认证但 appid、角色或主体类型不符合策略 | 核对 `client_id`、用户角色及资源的跨 appid 配置 |
-| 404 | 资源不存在或已下架（统一语义，无法区分） | 停止重试 |
-| 503 | 存储后端停用 / 上游异常 / 平台额度耗尽 | 稍后重试；503 持续出现请联系站点管理员 |
-| 416 | Range Not Satisfiable | 修正 Range 范围 |
+- `206 Partial Content` 时先检查 `Content-Range` 起点等于本地文件长度，再追加。
+- `200 OK` 时用完整响应替换临时文件。版本变化或存储后端返回完整文件时会走这条路径。
+- `416 Range Not Satisfiable` 时核对当前长度与版本，必要时重新下载。
+- Token 到期时从 MT 的登录会话获取新的同一 API 的 Access Token，再用原地址继续下载。
 
-响应统一为 JSON：`{ "error": { "code": "...", "message": "..." } }`；下载成功时为文件流。
+## 5. 联调和排错
 
-## 令牌有效期说明（如实声明）
+| 状态 | 常见原因和客户端处理 |
+|---|---|
+| `401 Unauthorized` | 缺少、过期或无效的 Token，或目标 Audience 与该资源配置不匹配。检查是否启用「应用 API 授权」并绑定 MT 的正确 API Resource，更新 Token 后重试一次 |
+| `403 Forbidden` | JWT 已通过基础验证，但 App ID、scope、用户主体或 Audience 数量不符合资源规则。核对资源配置与实际令牌声明 |
+| `404 Not Found` | Slug 有误、资源不存在或已下架。向资源管理员确认 |
+| `302 Found` | 对受限文件的请求缺少 `Authorization` 时可能被引导至 RH 浏览器登录。原生应用应携带 Token 重新请求 |
+| `503 Service Unavailable` | RH 的认证或存储服务暂时不可用。稍后重试，持续失败时提交请求路径、时间和响应中的错误代码 |
 
-ResourceHub 在边缘节点离线验签 JWT。用户角色在 IDP 被撤销后，**已签发且未过期的令牌在有效期内仍可能被接受**——请设置合理的令牌有效期并在业务侧评估风险。
+API 错误通常返回 `{"error":{"code":"...","message":"..."}}`。客户端可记录 HTTP 状态和错误代码。若权限只在 Logto 中撤销，已签发的 JWT 仍可能在有效期内通过；RH 资源权限变更会在下一次请求时检查。
 
-更新客户端应保存初次下载响应的强 ETag，续传时发送 `If-Range`。收到 200 时以完整响应替换临时文件，收到 206 时才追加。上架后直接覆盖 S3 同名对象时，请重新编辑或上架以采集新 ETag。收到 503 时应重试并检查是否已重新发布。
+联调时，用一枚真实、有权限的 MT 用户 Access Token 验证申请链接和文件下载，再用一枚缺少所需 scope 的用户 Token 验证返回 `403`。若适用，再通过 `HEAD` 和 Range 请求验证续传。
+
+## 其他访问方式
+
+- **公开资源**可匿名 `GET /d/{slug}`，也可分享浏览器下载页 `/f/{slug}`。如需通过 `POST /api/v1/resources/{slug}/download` 获取 JSON，需发送面向 RH 自身 API Resource 的 Access Token。
+- **面向 RH 的用户令牌**使用 `https://dl.wdtngzs.top/api` 作为 Audience。外部应用使用它访问受限资源时，管理员通过「跨 appid 放行」允许该应用，并配置相应 RH 角色。此模式独立于应用 API 授权规则。
+- **M2M 令牌**使用 RH Audience 时可取得公开资源地址。外部应用自有 API 的授权规则适用于获取地址和 `GET`、`HEAD`，RH 资源详情和管理接口继续使用 RH 自身的身份与权限。
+
+[完整 API 字段与管理接口](API.md)
