@@ -159,7 +159,7 @@ it("发布受限资源后分别校验 RH 角色和应用自己的 API 权限", a
     expect(head.status).toBe(200);
     const file = await call(mtFilePath, mt, undefined, "GET");
     expect(file.status).toBe(200);
-    expect(await file.text()).toBe(content);
+    expect(new TextDecoder().decode(await file.arrayBuffer())).toBe(content);
     expect((await call(mtFilePath, undefined, undefined, "GET")).status).toBe(302);
     for (const [token, status] of [
       [mtWrongClient, 403], [mtNoScope, 403], [mtMachine, 403], [mtWrongAudience, 401], [mtMultipleAudiences, 403],
@@ -168,11 +168,18 @@ it("发布受限资源后分别校验 RH 角色和应用自己的 API 权限", a
       expect((await call(mtFilePath, token, undefined, "GET")).status).toBe(status);
     }
     expect((await call(`${infoPath}/download`, mt)).status).toBe(401);
-    const publishedPath = `/api/v1/admin/resources/${mtRecord.id}/published`;
+    const mtAdminPath = `/api/v1/admin/resources/${mtRecord.id}`;
+    const { externalAccess: _externalAccess, ...oldClientInput } = mtResource;
+    const compatibilityEdit = await call(mtAdminPath, admin, oldClientInput, "PUT");
+    expect(compatibilityEdit.status).toBe(200);
+    expect(await compatibilityEdit.json()).toMatchObject({ resource: { externalAccess, accessMode: "restricted" } });
+    await expect(env.DB.prepare("UPDATE resources SET access_mode = 'public' WHERE id = ?")
+      .bind(mtRecord.id).run()).rejects.toThrow(/CHECK constraint failed/);
+    const publishedPath = `${mtAdminPath}/published`;
     expect((await call(publishedPath, admin, { published: false }, "PATCH")).status).toBe(200);
     expect((await call(mtFilePath, mt, undefined, "GET")).status).toBe(404);
     expect((await call(publishedPath, admin, { published: true }, "PATCH")).status).toBe(200);
-    const updatedMt = await call(`/api/v1/admin/resources/${mtRecord.id}`, admin, {
+    const updatedMt = await call(mtAdminPath, admin, {
       ...mtResource, externalAccess: { ...externalAccess, scope: "mt:new-scope" },
     }, "PUT");
     expect(updatedMt.status).toBe(200);
