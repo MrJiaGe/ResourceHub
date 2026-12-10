@@ -5,7 +5,9 @@
 - 受限资源可直接验证同一 OIDC Issuer 为指定应用 API 签发的用户 Access Token。取链接与文件传输共同校验应用 Audience、App ID 和 scope。
 - 管理页可手动配置或选择模板，资源保存自己的授权配置。D1 迁移 `0006_external_api_access.sql` 新增授权字段和模板表。
 - 前端与 Worker 类型检查、Vite 构建、隔离 workerd 回归均通过，共 19 个文件、176 项。联合流程覆盖模板保存、重名、删除，以及应用令牌取链接、GET/HEAD、越权拒绝、下架与修改 scope 后撤权。还验证了旧客户端编辑保留规则及 D1 拒绝把仍绑定应用授权的资源设为公开。
-- 生产 D1 和 Worker 尚待更新，真实 MT 令牌的下载流程待联调。
+- 生产 D1 已应用迁移 `0006_external_api_access.sql`。生产 Worker `resourcehub` 版本 `e432bcd3-4617-4494-ad6f-fa61f8cce8b0` 承接 100% 流量，发布对应代码提交 `f739e02`。
+- `dl.wdtngzs.top` 通过现有 `dl.wdtngzs.top/*` Worker Route 提供新版。Wrangler 上传后尝试配置 Custom Domain，Cloudflare 因已有外部管理的 DNS 记录拒绝该步骤，错误码 `100117`。线上已核对新版前端文件、D1 健康检查、OIDC 授权请求的 Resource 标识，以及模板管理和取下载地址的匿名拒绝。
+- 真实 MT 用户 Token 的授权和 S3 文件下载待联调。
 
 ## 跨应用授权审查改进（2026-12-03）
 
