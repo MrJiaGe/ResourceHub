@@ -15,7 +15,10 @@ export async function authorizeDownload(env: Env, request: Request, resource: Re
     return external.allowed ? { allowed: true, kind: "granted" } as const : { allowed: false, kind: "forbidden" } as const;
   }
   const user = external === undefined ? await authenticateRequest(env, request) : external?.user;
-  if (!user) return { allowed: false, kind: "unauthenticated" } as const;
+  if (!user) {
+    if (request.method !== "POST" && resource) return resolveAccess(resource);
+    return { allowed: false, kind: "unauthenticated" } as const;
+  }
   if (!resource) return { allowed: false, kind: "forbidden" } as const;
   return resolveAccess(resource, user, getAuthConfig(env).clientId);
 }

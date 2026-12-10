@@ -55,9 +55,8 @@ export function ExternalApiAccessFields({ value, onChange }: {
       });
       setTemplates((current) => [...current, template].sort((a, b) => a.name.localeCompare(b.name)));
       setSelectedId(template.id);
-      onChange({ audience: template.audience, clientId: template.clientId, scope: template.scope });
       setName("");
-      showToast(t.admin.saved, "success");
+      showToast(t.admin.saved);
     } catch (error) {
       showToast(error instanceof ApiError ? error.message : t.admin.loadFailed, "error");
     } finally {
@@ -71,7 +70,7 @@ export function ExternalApiAccessFields({ value, onChange }: {
       await delJson(`${templatePath}/${id}`);
       setTemplates((current) => current.filter((template) => template.id !== id));
       setSelectedId("");
-      showToast(t.admin.deleted, "success");
+      showToast(t.admin.deleted);
     } catch (error) {
       showToast(error instanceof ApiError ? error.message : t.admin.loadFailed, "error");
     } finally {

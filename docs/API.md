@@ -33,7 +33,7 @@
 
 ### POST /api/v1/resources/{slug}/download
 
-`Authorization: Bearer <access_token>`。校验签名/Issuer/Audience/有效期/角色权限后返回：
+`Authorization: Bearer <access_token>`。校验签名、Issuer、Audience、有效期及按资源配置的角色或应用 scope 后返回：
 
 ```json
 {
@@ -83,7 +83,7 @@ OIDC 回调使用 API Resource 换取令牌。Access Token 验签通过且用户
 
 ### POST /api/v1/resources/{slug}/download
 
-`Authorization: Bearer <access_token>`。校验签名/Issuer/Audience/有效期/角色权限后返回：
+`Authorization: Bearer <access_token>`。校验签名、Issuer、Audience、有效期及按资源配置的角色或应用 scope 后返回：
 
 ```json
 {
