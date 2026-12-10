@@ -1,5 +1,13 @@
 # 项目状态
 
+## 下载缓存来源响应头（2026-12-10）
+
+- 永久下载接口新增 `X-ResourceHub-Cache`。`HIT` 表示返回内部缓存内容，`MISS` 表示查询缓存后回源，`BYPASS` 表示跳过缓存查询直接回源。
+- 前端与 Worker 类型检查、Vite 构建和 176 项隔离 workerd 测试通过。覆盖完整 GET、HEAD、Range、304、登录跳转及上游同名响应头。
+- 提交 `4c1c27e` 于 2026-12-10 23:30（北京时间）部署。Worker `resourcehub` 版本 `5cdd6077-f049-4da6-9668-1348fe9119ca` 承接 100% 流量，部署 ID `364c607f-92b0-4eb8-96e4-b535bbd9f90c`。
+- 常规 `wrangler deploy` 在发布新版本后尝试添加同名 Custom Domain，因已有 DNS 记录返回 `100117`。Cloudflare API 确认现有 `dl.wdtngzs.top/*` Worker Route 仍然生效。后续只更新版本时沿用 `wrangler versions upload` 和 `wrangler versions deploy`。
+- 生产健康检查与 D1 正常。未发布的探测下载返回 JSON 404，响应没有缓存来源头。生产没有可匿名下载的已发布资源用于验证缓存命中。
+
 ## 文件名格式的 Slug（2026-12-10）
 
 - 发布表单、前端详情路由和资源服务共用 Slug 校验规则，支持大写字母、下划线和点，按原大小写匹配。176 项本地测试通过，覆盖示例 Slug 发布、取链接和 GET/HEAD。
