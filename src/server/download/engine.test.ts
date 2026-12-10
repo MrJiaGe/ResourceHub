@@ -93,6 +93,7 @@ function makeS3Fetch(body = "hello-world"): { fetch: typeof fetch; calls: Array<
           "content-type": "application/zip",
           "content-length": String(body.length),
           etag,
+          "x-resourcehub-cache": "HIT", // 上游同名头不得覆盖 Worker 判定
           "x-amz-request-id": "internal-id",
           "x-amz-id-2": "internal-id-2",
           server: "AmazonS3",
@@ -129,6 +130,7 @@ describe("handleDownload（基础行为，阶段 4 断言适配缓存）", () =>
     expect(res.headers.get("content-type")).toBe("application/zip");
     expect(res.headers.get("content-disposition")).toBe(`attachment; filename*=UTF-8''launcher.zip`);
     expect(res.headers.get("cache-control")).toBe("private, no-store");
+    expect(res.headers.get("X-ResourceHub-Cache")).toBe("MISS");
     expect(res.headers.get("x-amz-request-id")).toBeNull();
     expect(res.headers.get("x-amz-id-2")).toBeNull();
     expect(res.headers.get("server")).toBeNull();
@@ -138,8 +140,10 @@ describe("handleDownload（基础行为，阶段 4 断言适配缓存）", () =>
   it("no-store 策略禁用 Worker 内部缓存", async () => {
     await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-nostore", cachePolicy: "no-store" });
     const { fetch, calls } = makeS3Fetch();
-    await downloadAndCache(fetch);
-    await downloadAndCache(fetch);
+    const first = await downloadAndCache(fetch);
+    const second = await downloadAndCache(fetch);
+    expect(first.response.headers.get("X-ResourceHub-Cache")).toBe("BYPASS");
+    expect(second.response.headers.get("X-ResourceHub-Cache")).toBe("BYPASS");
     expect(calls).toHaveLength(2);
   });
 
@@ -149,6 +153,7 @@ describe("handleDownload（基础行为，阶段 4 断言适配缓存）", () =>
     expect(res.status).toBe(404);
     const missing = await handleDownload(encEnv, "no-such", makeRequest("no-such"), makeS3Fetch().fetch);
     expect(missing.status).toBe(404);
+    expect(missing.headers.has("X-ResourceHub-Cache")).toBe(false);
   });
 
   it("停用后端返回 503", async () => {
@@ -163,6 +168,7 @@ describe("handleDownload（基础行为，阶段 4 断言适配缓存）", () =>
     const response = await handleDownload(encEnv, RESTRICTED_SLUG, makeRequest(RESTRICTED_SLUG), fetch);
     expect(response.status).toBe(302);
     expect(response.headers.get("Location")).toBe("/api/v1/auth/login?return_to=%2Fd%2Fpriv-res");
+    expect(response.headers.has("X-ResourceHub-Cache")).toBe(false);
     expect(response.headers.get("Cache-Control")).toBe("private, no-store");
     expect(calls).toHaveLength(0);
   });
@@ -173,6 +179,7 @@ describe("handleDownload（基础行为，阶段 4 断言适配缓存）", () =>
     const res = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG, { method: "HEAD" }), fetch);
     expect(res.status).toBe(200);
     expect(res.headers.get("content-length")).toBe("11");
+    expect(res.headers.get("X-ResourceHub-Cache")).toBe("BYPASS");
     expect(await res.text()).toBe("");
   });
 
@@ -206,6 +213,7 @@ describe("handleDownload（阶段 5：内部缓存与 Range）", () => {
     const { fetch, calls } = makeS3Fetch();
     const r1 = await downloadAndCache(fetch);
     expect(r1.response.status).toBe(200);
+    expect(r1.response.headers.get("X-ResourceHub-Cache")).toBe("MISS");
     expect(r1.body).toBe("hello-world");
     expect(calls.length).toBe(1);
 
@@ -214,6 +222,7 @@ describe("handleDownload（阶段 5：内部缓存与 Range）", () => {
     expect(await r2.text()).toBe("hello-world");
     expect(calls.length).toBe(1); // 来自缓存
     expect(r2.headers.get("cache-control")).toBe("private, no-store");
+    expect(r2.headers.get("X-ResourceHub-Cache")).toBe("HIT");
   });
 
   it("对象版本变化 → 缓存键不同 → 重新回源", async () => {
@@ -254,6 +263,7 @@ describe("handleDownload（阶段 5：内部缓存与 Range）", () => {
       fetch,
     );
     expect(res2.status).toBe(206);
+    expect(res2.headers.get("X-ResourceHub-Cache")).toBe("MISS");
     expect(calls.length).toBe(2);
   });
 
@@ -273,6 +283,15 @@ describe("handleDownload（阶段 5：内部缓存与 Range）", () => {
     expect(res.headers.get("content-range")).toBe("bytes 0-4/11");
     expect(await res.text()).toBe("hello");
     expect(calls.length).toBe(1); // 由缓存转换
+    expect(res.headers.get("X-ResourceHub-Cache")).toBe("HIT");
+
+    const conditionalRange = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG, {
+      headers: { Range: "bytes=0-4", "If-None-Match": '"older-version"' },
+    }), fetch);
+    expect(conditionalRange.status).toBe(206);
+    expect(conditionalRange.headers.get("X-ResourceHub-Cache")).toBe("BYPASS");
+    expect(await conditionalRange.text()).toBe("hello");
+    expect(calls.length).toBe(2);
   });
 
   it("超大文件（>512MB）直通且不写缓存", async () => {
@@ -302,6 +321,7 @@ describe("handleDownload（阶段 5：内部缓存与 Range）", () => {
       fetch,
     );
     expect(res.status).toBe(416);
+    expect(res.headers.get("X-ResourceHub-Cache")).toBe("MISS");
     const text = await res.text();
     expect(text).not.toContain("InvalidRange");
     expect(text).not.toContain("xml");
@@ -319,6 +339,7 @@ describe("handleDownload（阶段 5：内部缓存与 Range）", () => {
       fetch,
     );
     expect(res.status).toBe(304);
+    expect(res.headers.get("X-ResourceHub-Cache")).toBe("HIT");
   });
 
   it("下架后即使缓存存在也返回 404（流水线顺序保证）", async () => {

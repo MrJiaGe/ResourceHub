@@ -59,6 +59,11 @@
   - 受限资源：浏览器未登录 → 302 引导登录（return_to 指回下载地址）；API 客户端无效令牌 → 401 JSON；无权限 → 403；已认证且有角色/管理员 → 下载。
   - 不存在/未发布 → 404（统一语义）；后端停用/存储异常 → 503。
   - HTTP 缓存头：所有永久链接统一发送 `private, no-store`。资源的 `cachePolicy` 只控制 Worker 内部缓存。
+  - `X-ResourceHub-Cache` 标记本次文件响应的来源，适用于 `200`、`206`、`304` 和 `416`。
+    - `HIT` 表示 Worker 从 Cloudflare 内部缓存返回响应。
+    - `MISS` 表示 Worker 查询缓存后回源，包括缓存查询失败。回源后是否写入缓存取决于响应及写入条件。
+    - `BYPASS` 表示 Worker 跳过缓存查询直接回源，例如 `HEAD`、资源禁用内部缓存，或有效的 `Range` 与 `If-None-Match` / `If-Modified-Since` 同时出现。
+    - 登录跳转、权限拒绝、资源不存在和存储故障响应省略此头。
   - Range：支持 `Range` 头 → 206（缓存命中由 Cache API 转换，未命中透传上游）、416；若 `If-Range` 与当前强 ETag 不匹配，则返回完整文件。多线程按并发请求数计入额度。
   - 条件请求：`If-None-Match`/`If-Modified-Since` → 304（缓存命中时由 Cache API 原生处理）。
 - `GET /f/{slug}`：资源详情页（SPA 路由，数据来自 `GET /api/v1/resources/{slug}`；页面美化属阶段 6）。

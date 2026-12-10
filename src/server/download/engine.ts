@@ -7,6 +7,7 @@ import type { Env } from "../types";
 import { buildCacheKey, matchCache, matchCacheRange, streamWithCache } from "./cache";
 
 const NO_STORE = "private, no-store";
+type DownloadCacheStatus = "HIT" | "MISS" | "BYPASS";
 
 function jsonError(status: number, code: string, message: string): Response {
   return Response.json({ error: { code, message } }, { status, headers: { "Cache-Control": NO_STORE } });
@@ -22,8 +23,12 @@ function contentDisposition(name: string): string {
   return `attachment; filename*=UTF-8''${encoded}`;
 }
 
-function downloadHeaders(source: Headers, name: string, status: number): Headers {
-  const headers = new Headers({ "Content-Disposition": contentDisposition(name), "Cache-Control": NO_STORE });
+function downloadHeaders(source: Headers, name: string, status: number, cacheStatus: DownloadCacheStatus): Headers {
+  const headers = new Headers({
+    "Content-Disposition": contentDisposition(name),
+    "Cache-Control": NO_STORE,
+    "X-ResourceHub-Cache": cacheStatus,
+  });
   for (const key of ["content-type", "content-length", "content-encoding", "etag", "last-modified", "content-range", "accept-ranges"]) {
     if ((status === 304 || status === 416) && ["content-length", "content-type", "content-encoding"].includes(key)) continue;
     const value = source.get(key);
@@ -32,8 +37,12 @@ function downloadHeaders(source: Headers, name: string, status: number): Headers
   return headers;
 }
 
-function downloadResponse(source: Response, name: string, body = source.body): Response {
-  return new Response(body, { status: source.status, headers: downloadHeaders(source.headers, name, source.status), encodeBody: "manual" });
+function downloadResponse(source: Response, name: string, cacheStatus: DownloadCacheStatus, body = source.body): Response {
+  return new Response(body, {
+    status: source.status,
+    headers: downloadHeaders(source.headers, name, source.status, cacheStatus),
+    encodeBody: "manual",
+  });
 }
 
 export async function handleDownload(
@@ -80,7 +89,7 @@ export async function handleDownload(
     if (meta.size !== undefined) headers.set("Content-Length", String(meta.size));
     if (meta.etag) headers.set("ETag", `"${meta.etag}"`);
     if (meta.lastModified) headers.set("Last-Modified", meta.lastModified);
-    return new Response(null, { headers: downloadHeaders(headers, record.fileName, 200) });
+    return new Response(null, { headers: downloadHeaders(headers, record.fileName, 200, "BYPASS") });
   }
 
   const ifRange = request.headers.get("If-Range");
@@ -93,14 +102,16 @@ export async function handleDownload(
   const hasCondition = Object.keys(conditional).length > 0;
   const key = record.cachePolicy === "public"
     ? buildCacheKey(backend.id, record.objectKey, objectVersion, String(backend.revision)) : null;
-  if (key) {
-    // Range 与普通条件同时出现时走同一次回源，确保条件先于部分响应处理。
+  // Range 与普通条件同时出现时走同一次回源，确保条件先于部分响应处理。
+  const lookupKey = range && hasCondition ? null : key;
+  if (lookupKey) {
     const cached = range
-      ? (hasCondition ? null : await matchCacheRange(key, range))
-      : await matchCache(key, hasCondition ? conditional : undefined);
-    if (cached) return downloadResponse(cached, record.fileName);
+      ? await matchCacheRange(lookupKey, range)
+      : await matchCache(lookupKey, hasCondition ? conditional : undefined);
+    if (cached) return downloadResponse(cached, record.fileName, "HIT");
   }
 
+  const cacheStatus = lookupKey ? "MISS" : "BYPASS";
   const upstream = await getObject(await backToOrigin(), record.objectKey, fetchImpl, {
     ...constraints,
     ...conditional,
@@ -109,7 +120,7 @@ export async function handleDownload(
 
   if ((hasCondition && upstream.status === 304) || (range && upstream.status === 416)) {
     await upstream.body?.cancel().catch(() => undefined);
-    return downloadResponse(upstream, record.fileName, null);
+    return downloadResponse(upstream, record.fileName, cacheStatus, null);
   }
   if ((upstream.status !== 200 && !(range && upstream.status === 206)) ||
       objectVersion !== parseObjectETag(upstream.headers.get("etag"))) {
@@ -120,5 +131,5 @@ export async function handleDownload(
   const body = key && waitUntil && !range
     ? streamWithCache(upstream, key, env, waitUntil)
     : upstream.body;
-  return downloadResponse(upstream, record.fileName, body);
+  return downloadResponse(upstream, record.fileName, cacheStatus, body);
 }
