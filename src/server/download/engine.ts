@@ -6,7 +6,7 @@ import { authorizeDownload } from "./access";
 import type { Env } from "../types";
 import { DOWNLOAD_CACHE_URL, isCacheableSize, type FetchCachedDownload } from "./cache";
 import {
-  fetchPublishedObject, hasObjectCondition, isPublishedResponse, NO_STORE, objectRequestHeaders, objectResponseBody, objectResponseHeaders,
+  fetchPublishedObject, hasObjectCondition, isPublishedResponse, NO_STORE, objectRequestHeaders, objectResponseHeaders,
 } from "./object";
 
 type DownloadCacheStatus = "HIT" | "MISS" | "BYPASS";
@@ -30,7 +30,9 @@ function downloadResponse(source: Response, name: string, cacheStatus: DownloadC
   headers.set("Content-Disposition", contentDisposition(name));
   headers.set("Cache-Control", NO_STORE);
   headers.set("X-ResourceHub-Cache", cacheStatus);
-  return new Response(objectResponseBody(source), { status: source.status, headers, encodeBody: "manual" });
+  // 直接复用源流，避免外层逐块转发。条件响应和无效 Range 不返回响应体。
+  const body = source.status === 304 || source.status === 416 ? null : source.body;
+  return new Response(body, { status: source.status, headers, encodeBody: "manual" });
 }
 
 export async function handleDownload(

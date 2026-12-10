@@ -269,11 +269,12 @@ describe("handleDownload（Workers Cache 与 Range）", () => {
     const hit = await handleDownload(encEnv, PUBLIC_SLUG, range, fetch, async (_, request) => {
       expect(request.headers.get("Range")).toBe("bytes=0-4");
       return new Response("hello", { status: 206, headers: {
-        ETag: '"v-range"', "Content-Range": "bytes 0-4/11", "CF-Cache-Status": "HIT",
+        ETag: '"v-range"', "Content-Range": "bytes 0-4/11", "Content-Length": "5", "CF-Cache-Status": "HIT",
       } });
     });
     expect(hit.status).toBe(206);
     expect(hit.headers.get("Content-Range")).toBe("bytes 0-4/11");
+    expect(hit.headers.get("Content-Length")).toBe("5");
     expect(hit.headers.get("X-ResourceHub-Cache")).toBe("HIT");
     expect(await hit.text()).toBe("hello");
     expect(calls).toHaveLength(1);
