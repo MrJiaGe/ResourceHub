@@ -107,7 +107,7 @@ function ResourcesPageInner() {
   const { showToast } = useToast();
   const { confirmState, ask, close } = useConfirm();
   const [items, setItems] = useState<ResourceSummary[] | null>(null);
-  const [backends, setBackends] = useState<BackendOption[]>([]);
+  const [backends, setBackends] = useState<BackendOption[] | null>(null);
   const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [editing, setEditing] = useState<{ id: string | null; form: ResourceForm } | null>(null);
@@ -141,8 +141,11 @@ function ResourcesPageInner() {
   useEffect(() => {
     getJson<{ backends: BackendOption[] }>("/api/v1/admin/backends")
       .then((json) => setBackends(json.backends))
-      .catch(() => setBackends([]));
-  }, []);
+      .catch((error: unknown) => {
+        setBackends([]);
+        showToast(error instanceof ApiError ? error.message : t.admin.loadFailed, "error");
+      });
+  }, [showToast]);
 
   const patchForm = (patch: Partial<ResourceForm>) => {
     setEditing((prev) => (prev ? { ...prev, form: { ...prev.form, ...patch } } : prev));
@@ -220,16 +223,8 @@ function ResourcesPageInner() {
       setEditing(null);
       await load(offset);
     } catch (e) {
-      if (e instanceof ApiError) {
-        if (e.status === 409) {
-          // 表单基于旧 revision：拒绝覆盖他人改动，关闭表单并刷新列表，由管理员重新打开核对
-          showToast(t.admin.revisionConflict, "error");
-          setEditing(null);
-          await load(offset);
-        } else {
-          showToast(e.message, "error");
-        }
-      }
+      showToast(e instanceof ApiError ? e.message : t.admin.saveFailed, "error");
+      if (!isCreate && e instanceof ApiError && e.status === 409) await load(offset);
     } finally {
       setBusy(false);
     }
@@ -260,7 +255,13 @@ function ResourcesPageInner() {
     <div className="container">
       <GlassCard className="compact">
         <div className="actions" style={{ marginTop: 0 }}>
-          <Button onClick={() => setEditing({ id: null, form: { ...emptyForm, backendId: backends[0]?.id ?? "" } })}>
+          <Button
+            disabled={backends === null || busy}
+            onClick={() => setEditing({
+              id: null,
+              form: { ...emptyForm, backendId: backends?.find((backend) => backend.enabled)?.id ?? "" },
+            })}
+          >
             {t.admin.publish}
           </Button>
           <Button variant="ghost" onClick={() => navigate("/admin")}>
@@ -297,9 +298,11 @@ function ResourcesPageInner() {
             </Field>
             <Field label={t.admin.backend}>
               <select value={editing.form.backendId} onChange={(e) => patchForm({ backendId: e.target.value })}>
-                {backends.length === 0 ? <option value="">（{t.common.empty}）</option> : null}
-                {backends.map((b) => (
-                  <option key={b.id} value={b.id}>
+                <option value="" disabled>
+                  {backends?.some((backend) => backend.enabled) ? t.admin.chooseBackend : t.admin.noEnabledBackends}
+                </option>
+                {backends?.map((b) => (
+                  <option key={b.id} value={b.id} disabled={!b.enabled}>
                     {b.name}
                     {b.enabled ? "" : `（${t.admin.disabled}）`}
                   </option>

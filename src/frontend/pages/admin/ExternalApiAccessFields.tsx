@@ -108,16 +108,16 @@ export function ExternalApiAccessFields({ value, onChange }: {
                 onChange={(event) => changeAccess("audience", event.target.value)} />
             </Field>
             <Field label={t.admin.externalClientId}>
-              <input value={value.clientId} disabled={busy}
+              <input type="text" value={value.clientId} disabled={busy}
                 onChange={(event) => changeAccess("clientId", event.target.value)} />
             </Field>
             <Field label={t.admin.externalScope}>
-              <input value={value.scope} disabled={busy} onChange={(event) => changeAccess("scope", event.target.value)} />
+              <input type="text" value={value.scope} disabled={busy} onChange={(event) => changeAccess("scope", event.target.value)} />
             </Field>
           </div>
           <div className="form-grid">
             <Field label={t.admin.accessTemplateName}>
-              <input maxLength={80} value={name} disabled={busy} onChange={(event) => setName(event.target.value)} />
+              <input type="text" maxLength={80} value={name} disabled={busy} onChange={(event) => setName(event.target.value)} />
             </Field>
           </div>
           <div className="actions">
