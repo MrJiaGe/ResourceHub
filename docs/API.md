@@ -54,18 +54,18 @@
 
 ## 永久链接
 
-- `GET|HEAD /d/{slug}`：直接下载（SigV4 直通流式代理 + Cache API 内部共享缓存，响应头白名单过滤，无 S3 地址/凭据泄露）。
-  - 公开资源：匿名流式下载；内部缓存命中直接返回。
+- `GET|HEAD /d/{slug}` 由 Worker 流式返回文件。每次请求先完成身份与权限校验并检查资源已发布、后端已启用，再使用 Workers Cache 或通过 SigV4 直连 S3。响应头按白名单过滤。
+  - 公开资源允许匿名流式下载。
   - 受限资源：浏览器未登录 → 302 引导登录（return_to 指回下载地址）；API 客户端无效令牌 → 401 JSON；无权限 → 403；已认证且有角色/管理员 → 下载。
   - 不存在/未发布 → 404（统一语义）；后端停用/存储异常 → 503。
   - HTTP 缓存头：所有永久链接统一发送 `private, no-store`。资源的 `cachePolicy` 只控制 Worker 内部缓存。
   - `X-ResourceHub-Cache` 标记本次文件响应的来源，适用于 `200`、`206`、`304` 和 `416`。
-    - `HIT` 表示 Worker 从 Cloudflare 内部缓存返回响应。
-    - `MISS` 表示 Worker 查询缓存后回源，包括缓存查询失败。回源后是否写入缓存取决于响应及写入条件。
-    - `BYPASS` 表示 Worker 跳过缓存查询直接回源，例如 `HEAD`、资源禁用内部缓存，或有效的 `Range` 与 `If-None-Match` / `If-Modified-Since` 同时出现。
-    - 登录跳转、权限拒绝、资源不存在和存储故障响应省略此头。
-  - Range：支持 `Range` 头 → 206（缓存命中由 Cache API 转换，未命中透传上游）、416；若 `If-Range` 与当前强 ETag 不匹配，则返回完整文件。多线程按并发请求数计入额度。
-  - 条件请求：`If-None-Match`/`If-Modified-Since` → 304（缓存命中时由 Cache API 原生处理）。
+    - `HIT` 表示内部入口的 `CF-Cache-Status` 为 `HIT`，边缘和上层命中均使用此值。
+    - `MISS` 表示请求经过内部入口，但平台未报告 `HIT`。回源响应能否入缓存取决于完整 `200` 响应及其 `Cache-Control`。
+    - `BYPASS` 表示直接回源，包括 `HEAD`、资源禁用内部缓存、已知超限对象，或有效 `Range` 与 `If-None-Match` / `If-Modified-Since` 同时出现。
+    - 登录跳转、认证失败、权限拒绝、资源不存在和下载错误响应省略此头。文件范围无效的 `416` 按上述文件响应规则处理。
+  - Range 请求支持 `206` 和 `416`。合格的 Range 由 Workers Cache 从完整响应切片，冷缓存可能读取完整文件，内部入口也可能按 Range 直通回源。若 `If-Range` 与当前强 ETag 不匹配，则返回完整文件。
+  - 条件请求继续支持 `If-None-Match` 和 `If-Modified-Since`，满足条件时返回 `304`。
 - `GET /f/{slug}`：资源详情页（SPA 路由，数据来自 `GET /api/v1/resources/{slug}`；页面美化属阶段 6）。
 
 ## 认证接口

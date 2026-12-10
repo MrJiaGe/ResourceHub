@@ -22,12 +22,12 @@
 │  ├─ rbac/     角色解析与权限校验              │
 │  ├─ backends/ S3 后端管理与凭据加解密         │
 │  ├─ resources/资源记录与发布状态              │
-│  ├─ cache/    下载缓存（Cache API）          │
+│  ├─ DownloadCache（内部文件入口）           │
 │  └─ proxy/    S3 流式代理（aws4fetch）       │
 └──────┬──────────────┬──────────────┬────────┘
        ▼              ▼              ▼
-   Cloudflare D1   Cache API     外部 OIDC (Logto)
-  （元数据/会话）  （文件缓存）   （身份/角色/JWKS）
+   Cloudflare D1   Workers Cache  外部 OIDC (Logto)
+  （元数据/会话）  （边缘/上层）   （身份/角色/JWKS）
                       │
                       ▼  SigV4 请求头签名，流式转发，无 302
               第三方 S3 兼容存储 ×N
@@ -46,20 +46,21 @@
 - 用户唯一身份：issuer + subject（idp_sub_pair）。
 - **管理员判定**：与普通角色同一机制——从已验证令牌的角色声明（OIDC_ROLES_CLAIM）解析出的角色，与部署环境变量 `OIDC_ADMIN_ROLES`（逗号分隔，可配置多个）取交集即视为管理员；不存在独立的 admin 声明或硬编码角色名。`AuthUser.isAdmin` 为服务端派生字段，不来自令牌直接读取。
 
-## 下载流水线（对应需求第 14 节，顺序不可变）
+## 下载流水线（对应需求第 8 节，顺序不可变）
 
 ```
 GET/HEAD /d/{slug}
  1. 读取资源单行快照（发布状态、公开/受限模式、角色、对象版本）
  2. 受限资源要求用户令牌，同时校验客户端和角色。客户端须为平台应用或获资源放行。任一角色匹配或管理员可通过角色校验
- 3. 检查后端启用状态，查询内部缓存
- 4. 缓存未命中：SigV4 请求头签名访问 S3，用 If-Match 约束发布 ETag
- 5. 流式转发，限制透传响应头，全部发送 private, no-store
+ 3. 检查后端启用状态，选择直连 S3 或调用 ctx.exports.DownloadCache.fetch()
+ 4. 内部缓存未命中时重新校验资源和后端快照，以 SigV4 访问 S3，用 If-Match 约束发布 ETag，并校验响应的 ETag
+ 5. 流式转发，仅保留白名单响应头，对外发送 private, no-store
 ```
 
-- 缓存键由后端 ID、后端修订号、Key 和发布 ETag 编码得到。每次下载重新读取授权，公开/受限资源均可共享内部缓存。资源策略 `no-store` 禁用内部缓存。
-- 完整 200、长度有效、无 Content-Encoding/Set-Cookie 时可尝试写缓存。缓存流和客户端流使用 `FixedLengthStream`，后台写入由 `waitUntil` 持有。缓存最多挂起一个受限大小的块，遇到慢写入时放弃镜像。超限文件直接转发。
-- Range 继续支持缓存生成 206 和回源。请求含 `If-Range` 时，只在匹配强 ETag 的情况下发送部分响应。HEAD 回源校验同一发布 ETag。
+- `DownloadCache` 是同一 Worker 的命名内部入口。Wrangler 仅通过 `exports.DownloadCache.cache.enabled` 为该入口启用 Workers Cache。默认入口每次执行下载鉴权和状态检查。Cloudflare 先查边缘缓存，未命中再查上层缓存。
+- 内部缓存按资源 ID、资源修订号、发布 ETag 和后端修订号隔离。内部请求由服务器从已授权状态构造，不携带客户端会话或 Token。仅完整 `200`、长度有效且未超限、无 `Content-Encoding`、`Set-Cookie` 或 `Content-Range` 的内部响应可以设置允许缓存的 `Cache-Control`。凭据和上游标识头不进入缓存。
+- HEAD、`cachePolicy` 禁用缓存、已知超限对象，以及有效 Range 与 `If-None-Match` 或 `If-Modified-Since` 同时出现时，直接流式回源。请求含 `If-Range` 时，只在匹配强 ETag 的情况下发送部分响应。HEAD 回源校验同一发布 ETag。
+- 合格 Range 交由 Workers Cache 从完整响应生成 206 或 416。冷缓存可能向 S3 读取完整文件。内部入口若收到 Range 可直通 S3。若平台移除了 Range 并返回可识别的不可缓存完整响应，对外入口按原 Range 再回源，文件响应仍标记 `MISS`。部分响应不入缓存。
 - 资源与显式权限存于 D1 同一行。修改使用资源修订号保护。后端由外键保护，已引用后端的对象定位配置固定。永久 Slug 创建后不可修改或复用。
 
 ## 凭据安全
@@ -82,6 +83,6 @@ docs/                  # 项目文档
 
 ## 性能与额度要点
 
-- 单次受限下载预算：约 3–5 次 D1 查询 + 1 次 S3 subrequest + 缓存读写，远低于 Free 50 subrequest / 50 查询限额。
+- 外部下载请求每次执行授权和状态查询。调用启用缓存的 `DownloadCache` 额外计一次 Workers 请求，边缘或上层命中时可省去该入口的 Worker CPU 和 S3 请求，未命中时还需校验快照并回源。
 - 头号风险：Free 10ms CPU（JWT + SigV4 + AES 组合），官方口径鉴权负载 10–20ms；缓解：算法白名单最小化、复用 JWKS/客户端实例、凭据按次解密不跨请求缓存；阶段 8 实测，确认为瓶颈时将 Workers Paid 作为部署选项而非架构假设。
 - D1 索引设计降低 rows read（slug、resource_id、expires_at）。

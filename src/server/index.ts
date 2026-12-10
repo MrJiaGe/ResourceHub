@@ -32,4 +32,5 @@ app.all("/api/*", (c) => c.json({ error: { code: "not_found", message: "接口�
 // 其余未匹配路径交给静态资源（前端 SPA 路由）
 app.all("*", (c) => c.env.ASSETS.fetch(c.req.raw));
 
+export { DownloadCache } from "./download/entrypoint";
 export default app;

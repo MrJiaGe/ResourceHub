@@ -20,18 +20,18 @@
 - 风险：会话查询增加每请求 1 次 D1 读；会话表需索引与过期清理。
 - 范围：阶段 2。
 
-### D3 下载缓存方案：缓存完整 200 响应，Range 由 match 转换
+### D3 下载缓存原方案：缓存完整 200 响应，Range 由 match 转换
 
 - 内容：内部缓存只写完整 200 GET 响应（cache.put 拒绝 206）；客户端 Range 请求通过 cache.match(request, Range 头) 命中后返回 206；超 512MB 或不符合缓存条件的对象走非缓存流式代理。
 - 原因：Cache API 官方约束（put 拒绝 206、单对象 512MB、match 原生支持 Range/条件请求）。
 - 用户确认：未经确认（技术约束推导，无替代方案）。
 - 风险：缓存 per-PoP 不复制，命中率按单数据中心预期；含 Set-Cookie 响应永不缓存（下载链路禁止 Set-Cookie）。
-- 范围：阶段 5。
+- 范围：阶段 5。当前下载缓存方案见 D13。
 
 ### D4 生产部署必须绑定自定义域名
 
-- 内容：Cache API 与路由 Fail mode 均仅在自定义域名下有官方保证；workers.dev 域名行为未明确。
-- 原因：官方文档确认状态（TECH-VERIFICATION 第 1、8 项）。
+- 内容：生产继续绑定自定义域名，并将路由 Fail mode 设为 fail closed。
+- 原因：沿用项目生产路由约束。Workers Cache 采用 Worker 入口配置，见 D13。
 - 用户确认：未经确认（部署硬性前置条件，写入 DEPLOYMENT.md）。
 - 范围：阶段 9 部署。
 
@@ -66,7 +66,7 @@
 
 ### D9 多线程下载按并发请求计额度
 
-- 内容：每 Range 并发 = 1 次 Worker 请求，计入 10 万/天额度；平台不区分合法多线程与刷量，文档如实告知；服务端不对并行 Range 额外写缓存。
+- 内容：每个并发 Range 都计一次外部 Workers 请求。经 `DownloadCache` 时另计一次内部 Workers 请求，含缓存命中。Workers Cache 可使用合格 Range 请求触发的完整 `200` 响应填充缓存。
 - 用户确认：未经确认。
 - 范围：部署文档与对外说明。
 
@@ -92,6 +92,13 @@
 - 沿用部署配置的可信 Issuer 和 JWKS。应用 Access Token 须为用户主体，且单一 `aud`、`client_id` 和已授予 scope 精确匹配。取链接、GET 和 HEAD 共用授权，管理与 RH 浏览器会话沿用 RH Audience。正式接入前应由应用方确认共享这项 API 权限的资源范围，令牌有效期内可在两个服务使用。
 - 管理后台支持从模板带入应用 API 授权，也支持手动填写。模板独立存储，选择模板会复制字段，已发布资源持有各自的权限快照。
 - 用户确认于本轮。新增 D1 migration `0006_external_api_access.sql`。
+
+### D13 下载文件采用 Workers Cache 分层缓存
+
+- 用户已确认。默认入口逐次检查发布状态、身份、权限及后端状态，仅在通过后以 `ctx.exports` 调用同一 Worker 的命名入口 `DownloadCache`。Wrangler 仅为该入口启用 `exports.DownloadCache.cache.enabled`。
+- 内部缓存按资源 ID、资源修订号、发布 ETag 和后端修订号隔离。未命中时校验快照及发布 ETag，再流式回源。仅符合 `Cache-Control` 条件的完整 `200` 可入缓存。合格 Range 交给平台处理，冷缓存可能读取完整文件，内部入口收到 Range 时可直通回源。HEAD、禁用缓存的资源、已知超限对象及 Range 与普通条件头并存时走直连。
+- 下游使用 `private, no-store` 并过滤 S3 信息。文件响应按内部 `CF-Cache-Status` 的 `HIT` 标记边缘或上层命中，其余经内部入口的路径标记 `MISS`，直连标记 `BYPASS`。认证失败和下载错误响应省略该标签。
+- 沿用现有下载 API 和域名路由，无需新增域名规则或数据库迁移。内部调用额外计 Workers 请求，生产双机房验证待提供证据。[Cloudflare Workers Cache](https://developers.cloudflare.com/workers/cache/)
 
 ## 待用户确认事项（需求文档第 21 节 13 项 + 推荐）
 

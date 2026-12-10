@@ -1,7 +1,9 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { env, applyD1Migrations, type D1Migration } from "cloudflare:test";
 import { encryptSecret } from "../s3/crypto";
-import { handleDownload } from "../download/engine";
+import { DOWNLOAD_CACHE_URL, type FetchCachedDownload } from "./cache";
+import { handleDownload } from "./engine";
+import { serveCachedDownload } from "./entrypoint";
 import type { Env } from "../types";
 
 const encEnv = { ...env, ENCRYPTION_KEY: "test-encryption-key" } as Env;
@@ -15,6 +17,7 @@ interface SeedOptions {
   objectVersion: string;
   cachePolicy?: string;
   objectKey?: string;
+  fileSize?: number;
 }
 
 async function seed(options: SeedOptions): Promise<void> {
@@ -51,7 +54,7 @@ async function seed(options: SeedOptions): Promise<void> {
       options.resourceSlug,
       "Launcher",
       "launcher.zip",
-      11,
+      options.fileSize ?? 11,
       "application/zip",
       "",
       "backend-1",
@@ -93,6 +96,7 @@ function makeS3Fetch(body = "hello-world"): { fetch: typeof fetch; calls: Array<
           "content-type": "application/zip",
           "content-length": String(body.length),
           etag,
+          "cf-cache-status": "HIT",
           "x-resourcehub-cache": "HIT", // 上游同名头不得覆盖 Worker 判定
           "x-amz-request-id": "internal-id",
           "x-amz-id-2": "internal-id-2",
@@ -113,19 +117,15 @@ beforeEach(async () => {
   await applyD1Migrations(env.DB, env.TEST_MIGRATIONS as D1Migration[]);
 });
 
-async function downloadAndCache(fetchImpl: typeof fetch): Promise<{ response: Response; body: string }> {
-  const work: Promise<unknown>[] = [];
-  const response = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetchImpl, (task) => work.push(task));
-  const body = await response.text();
-  await Promise.all(work);
-  return { response, body };
+function cacheMiss(fetchImpl: typeof fetch): FetchCachedDownload {
+  return (snapshot, request) => serveCachedDownload(encEnv, snapshot, request, fetchImpl);
 }
 
 describe("handleDownload（基础行为，阶段 4 断言适配缓存）", () => {
   it("公开资源匿名 GET 返回 200 且无 S3 内部头泄露", async () => {
     await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-base" });
     const { fetch } = makeS3Fetch();
-    const res = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetch);
+    const res = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetch, cacheMiss(fetch));
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("application/zip");
     expect(res.headers.get("content-disposition")).toBe(`attachment; filename*=UTF-8''launcher.zip`);
@@ -140,11 +140,12 @@ describe("handleDownload（基础行为，阶段 4 断言适配缓存）", () =>
   it("no-store 策略禁用 Worker 内部缓存", async () => {
     await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-nostore", cachePolicy: "no-store" });
     const { fetch, calls } = makeS3Fetch();
-    const first = await downloadAndCache(fetch);
-    const second = await downloadAndCache(fetch);
-    expect(first.response.headers.get("X-ResourceHub-Cache")).toBe("BYPASS");
-    expect(second.response.headers.get("X-ResourceHub-Cache")).toBe("BYPASS");
-    expect(calls).toHaveLength(2);
+    const cache = vi.fn(cacheMiss(fetch));
+    const response = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetch, cache);
+    expect(response.headers.get("X-ResourceHub-Cache")).toBe("BYPASS");
+    expect(await response.text()).toBe("hello-world");
+    expect(cache).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(1);
   });
 
   it("不存在/未发布统一 404（防枚举）", async () => {
@@ -207,152 +208,137 @@ describe("handleDownload（基础行为，阶段 4 断言适配缓存）", () =>
   });
 });
 
-describe("handleDownload（阶段 5：内部缓存与 Range）", () => {
-  it("第二次 GET 命中缓存，S3 调用数不变", async () => {
+describe("handleDownload（Workers Cache 与 Range）", () => {
+  it("冷缓存回源，平台命中只转发文件，内部请求不携带客户端凭据", async () => {
     await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-cache" });
     const { fetch, calls } = makeS3Fetch();
-    const r1 = await downloadAndCache(fetch);
-    expect(r1.response.status).toBe(200);
-    expect(r1.response.headers.get("X-ResourceHub-Cache")).toBe("MISS");
-    expect(r1.body).toBe("hello-world");
-    expect(calls.length).toBe(1);
+    const request = makeRequest(PUBLIC_SLUG, { headers: { Cookie: "session=test" } });
+    const cache = vi.fn(cacheMiss(fetch));
+    const miss = await handleDownload(encEnv, PUBLIC_SLUG, request, fetch, cache);
+    expect(miss.headers.get("X-ResourceHub-Cache")).toBe("MISS");
+    expect(await miss.text()).toBe("hello-world");
+    const [snapshot, innerRequest] = cache.mock.calls[0];
+    expect(innerRequest.url).toBe(DOWNLOAD_CACHE_URL);
+    expect([...innerRequest.headers]).toEqual([]);
+    expect(snapshot).toEqual({
+      slug: PUBLIC_SLUG, resourceId: "res-1", resourceRevision: 1, objectVersion: "v-cache",
+      backendId: "backend-1", backendRevision: 1,
+    });
+    expect(calls[0].headers.get("If-Match")).toBe('"v-cache"');
 
-    const r2 = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetch);
-    expect(r2.status).toBe(200);
-    expect(await r2.text()).toBe("hello-world");
-    expect(calls.length).toBe(1); // 来自缓存
-    expect(r2.headers.get("cache-control")).toBe("private, no-store");
-    expect(r2.headers.get("X-ResourceHub-Cache")).toBe("HIT");
+    const hit = await handleDownload(encEnv, PUBLIC_SLUG, request, fetch, async () => new Response("hello-world", {
+      headers: { ETag: '"v-cache"', "CF-Cache-Status": "HIT", "Cache-Control": "public, max-age=60" },
+    }));
+    expect(hit.headers.get("X-ResourceHub-Cache")).toBe("HIT");
+    expect(hit.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(hit.headers.has("CF-Cache-Status")).toBe(false);
+    expect(await hit.text()).toBe("hello-world");
+    expect(calls).toHaveLength(1);
   });
 
-  it("对象版本变化 → 缓存键不同 → 重新回源", async () => {
-    await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-1" });
-    const { fetch, calls } = makeS3Fetch("content-v1");
-    await downloadAndCache(fetch);
-    await downloadAndCache(fetch);
-    expect(calls.length).toBe(1);
-
-    // 对象内容更新（重新发布）→ ETag/版本变化
-    await env.DB.prepare("UPDATE resources SET object_version = ? WHERE id = ?").bind("v-2", "res-1").run();
-    const { fetch: fetch2, calls: calls2 } = makeS3Fetch("content-v2");
-    const res = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetch2);
-    expect(await res.text()).toBe("content-v2");
-    expect(calls2.length).toBe(1);
+  it("后端和资源修订变化后使用新快照，旧缓存冷回源时拒绝", async () => {
+    await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-old" });
+    const { fetch, calls } = makeS3Fetch();
+    const cache = vi.fn(cacheMiss(fetch));
+    const first = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetch, cache);
+    await first.text();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE resources SET revision = revision + 1, object_version = 'v-new' WHERE id = 'res-1'"),
+      env.DB.prepare("UPDATE s3_backends SET revision = revision + 1 WHERE id = 'backend-1'"),
+    ]);
+    const stale = await serveCachedDownload(encEnv, ...cache.mock.calls[0], fetch);
+    expect(stale.status).toBe(503);
+    expect(stale.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(calls).toHaveLength(1);
+    const second = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetch, cache);
+    await second.text();
+    expect(cache.mock.calls[1][0]).toMatchObject({ objectVersion: "v-new", resourceRevision: 2, backendRevision: 2 });
+    expect(calls[1].headers.get("If-Match")).toBe('"v-new"');
   });
 
-  it("Range 未命中 → 上游透传 Range 头并返回 206（不写缓存）", async () => {
+  it("冷缓存的 Range 保持正常，命中后透传平台生成的 206", async () => {
     await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-range" });
     const { fetch, calls } = makeS3Fetch();
-    const res = await handleDownload(
-      encEnv,
-      PUBLIC_SLUG,
-      makeRequest(PUBLIC_SLUG, { headers: { Range: "bytes=0-4" } }),
-      fetch,
-    );
-    expect(res.status).toBe(206);
-    expect(res.headers.get("content-range")).toBe("bytes 0-4/11");
-    expect(await res.text()).toBe("hello");
-    expect(calls.length).toBe(1);
-    expect(calls[0].headers.get("range")).toBe("bytes=0-4");
+    const range = makeRequest(PUBLIC_SLUG, { headers: { Range: "bytes=0-4" } });
+    const miss = await handleDownload(encEnv, PUBLIC_SLUG, range, fetch, cacheMiss(fetch));
+    expect(miss.status).toBe(206);
+    expect(miss.headers.get("X-ResourceHub-Cache")).toBe("MISS");
+    expect(await miss.text()).toBe("hello");
+    expect(calls[0].headers.get("Range")).toBe("bytes=0-4");
 
-    // 206 不入缓存：再次 Range 仍回源（同一 Range 第二次调用）
-    const res2 = await handleDownload(
-      encEnv,
-      PUBLIC_SLUG,
-      makeRequest(PUBLIC_SLUG, { headers: { Range: "bytes=0-4" } }),
-      fetch,
-    );
-    expect(res2.status).toBe(206);
-    expect(res2.headers.get("X-ResourceHub-Cache")).toBe("MISS");
-    expect(calls.length).toBe(2);
+    const hit = await handleDownload(encEnv, PUBLIC_SLUG, range, fetch, async (_, request) => {
+      expect(request.headers.get("Range")).toBe("bytes=0-4");
+      return new Response("hello", { status: 206, headers: {
+        ETag: '"v-range"', "Content-Range": "bytes 0-4/11", "CF-Cache-Status": "HIT",
+      } });
+    });
+    expect(hit.status).toBe(206);
+    expect(hit.headers.get("Content-Range")).toBe("bytes 0-4/11");
+    expect(hit.headers.get("X-ResourceHub-Cache")).toBe("HIT");
+    expect(await hit.text()).toBe("hello");
+    expect(calls).toHaveLength(1);
   });
 
-  it("完整请求缓存命中后，Range 请求由缓存转换为 206（S3 调用数不变）", async () => {
-    await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-range-cache" });
+  it("同时含 Range 与普通条件头或发布大小超限时直接回源", async () => {
+    await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-bypass" });
     const { fetch, calls } = makeS3Fetch();
-    await downloadAndCache(fetch);
-    expect(calls.length).toBe(1);
+    const cache = vi.fn(cacheMiss(fetch));
+    const conditionalRange = makeRequest(PUBLIC_SLUG, { headers: { Range: "bytes=0-4", "If-None-Match": '"older"' } });
+    const partial = await handleDownload(encEnv, PUBLIC_SLUG, conditionalRange, fetch, cache);
+    expect(partial.status).toBe(206);
+    expect(partial.headers.get("X-ResourceHub-Cache")).toBe("BYPASS");
+    expect(await partial.text()).toBe("hello");
+    expect(calls[0].headers.get("If-None-Match")).toBe('"older"');
 
-    const res = await handleDownload(
-      encEnv,
-      PUBLIC_SLUG,
-      makeRequest(PUBLIC_SLUG, { headers: { Range: "bytes=0-4" } }),
-      fetch,
-    );
-    expect(res.status).toBe(206);
-    expect(res.headers.get("content-range")).toBe("bytes 0-4/11");
-    expect(await res.text()).toBe("hello");
-    expect(calls.length).toBe(1); // 由缓存转换
-    expect(res.headers.get("X-ResourceHub-Cache")).toBe("HIT");
-
-    const conditionalRange = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG, {
-      headers: { Range: "bytes=0-4", "If-None-Match": '"older-version"' },
-    }), fetch);
-    expect(conditionalRange.status).toBe(206);
-    expect(conditionalRange.headers.get("X-ResourceHub-Cache")).toBe("BYPASS");
-    expect(await conditionalRange.text()).toBe("hello");
-    expect(calls.length).toBe(2);
+    await env.DB.prepare("UPDATE resources SET file_size = ? WHERE id = 'res-1'").bind(513 * 1024 * 1024).run();
+    const large = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetch, cache);
+    expect(large.headers.get("X-ResourceHub-Cache")).toBe("BYPASS");
+    await large.text();
+    expect(cache).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(2);
   });
 
-  it("超大文件（>512MB）直通且不写缓存", async () => {
-    await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-big" });
-    const calls: string[] = [];
-    const bigFetch = (async (input) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      calls.push(url);
-      return new Response("big", {
-        status: 200,
-        headers: { "content-length": String(600 * 1024 * 1024), ETag: '"v-big"' },
-      });
-    }) as typeof fetch;
-    await downloadAndCache(bigFetch);
-    const res2 = await downloadAndCache(bigFetch);
-    expect(res2.response.status).toBe(200);
-    expect(calls.length).toBe(2); // 两次都回源
+  it("冷缓存不能写入完整响应时以原 Range 直接读取", async () => {
+    await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-range-fallback" });
+    const { fetch, calls } = makeS3Fetch();
+    const range = makeRequest(PUBLIC_SLUG, { headers: { Range: "bytes=0-4" } });
+    const partial = await handleDownload(encEnv, PUBLIC_SLUG, range, fetch, async () =>
+      new Response("hello-world", { headers: { "Cache-Control": "private, no-store", ETag: '"v-range-fallback"' } }));
+    expect(partial.status).toBe(206);
+    expect(partial.headers.get("X-ResourceHub-Cache")).toBe("MISS");
+    expect(await partial.text()).toBe("hello");
+    expect(calls[0].headers.get("Range")).toBe("bytes=0-4");
   });
 
-  it("416 Range Not Satisfiable 透传且无 S3 XML 泄露", async () => {
-    await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-416" });
+  it("416 不透传 S3 错误体，平台的 304 可以标记为命中", async () => {
+    await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-conditional" });
     const { fetch } = makeS3Fetch();
-    const res = await handleDownload(
-      encEnv,
-      PUBLIC_SLUG,
-      makeRequest(PUBLIC_SLUG, { headers: { Range: "bytes=99999-" } }),
-      fetch,
-    );
-    expect(res.status).toBe(416);
-    expect(res.headers.get("X-ResourceHub-Cache")).toBe("MISS");
-    const text = await res.text();
-    expect(text).not.toContain("InvalidRange");
-    expect(text).not.toContain("xml");
+    const range = makeRequest(PUBLIC_SLUG, { headers: { Range: "bytes=99999-" } });
+    const invalidRange = await handleDownload(encEnv, PUBLIC_SLUG, range, fetch, cacheMiss(fetch));
+    expect(invalidRange.status).toBe(416);
+    expect(invalidRange.headers.get("X-ResourceHub-Cache")).toBe("MISS");
+    expect(await invalidRange.text()).toBe("");
+
+    const conditional = makeRequest(PUBLIC_SLUG, { headers: { "If-None-Match": '"v-conditional"' } });
+    const notModified = await handleDownload(encEnv, PUBLIC_SLUG, conditional, fetch, async () =>
+      new Response(null, { status: 304, headers: { "CF-Cache-Status": "HIT" } }));
+    expect(notModified.status).toBe(304);
+    expect(notModified.headers.get("X-ResourceHub-Cache")).toBe("HIT");
   });
 
-  it("公开资源条件请求 If-None-Match 命中缓存 → 304", async () => {
-    await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-cond" });
-    const { fetch } = makeS3Fetch();
-    await downloadAndCache(fetch);
-
-    const res = await handleDownload(
-      encEnv,
-      PUBLIC_SLUG,
-      makeRequest(PUBLIC_SLUG, { headers: { "If-None-Match": '"v-cond"' } }),
-      fetch,
-    );
-    expect(res.status).toBe(304);
-    expect(res.headers.get("X-ResourceHub-Cache")).toBe("HIT");
-  });
-
-  it("下架后即使缓存存在也返回 404（流水线顺序保证）", async () => {
+  it("后台切换访问权限或下架后，未经授权请求不会触发缓存入口", async () => {
     await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-unpub" });
     const { fetch } = makeS3Fetch();
-    await downloadAndCache(fetch);
-
-    await env.DB.prepare("UPDATE resources SET published = 0 WHERE id = ?").bind("res-1").run();
-    const res = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetch);
-    expect(res.status).toBe(404);
+    const cache = vi.fn(cacheMiss(fetch));
+    await env.DB.prepare("UPDATE resources SET access_mode = 'restricted', permissions_json = '[\"beta\"]' WHERE id = 'res-1'").run();
+    const restricted = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetch, cache);
+    expect(restricted.status).toBe(302);
+    await env.DB.prepare("UPDATE resources SET published = 0 WHERE id = 'res-1'").run();
+    const missing = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetch, cache);
+    expect(missing.status).toBe(404);
+    expect(cache).not.toHaveBeenCalled();
   });
 });
-
 
 describe("流式下载与版本一致性", () => {
   it("缓存未完成时也能收到数据，响应保持 Content-Length", async () => {
@@ -362,8 +348,7 @@ describe("流式下载与版本一致性", () => {
     const fetchImpl = (async () => new Response(stream, {
       headers: { "Content-Length": "11", ETag: '"v-stream"' },
     })) as typeof fetch;
-    const work: Promise<unknown>[] = [];
-    const response = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetchImpl, (task) => work.push(task));
+    const response = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), fetchImpl, cacheMiss(fetchImpl));
     expect(response.headers.get("Content-Length")).toBe("11");
     const reader = response.body!.getReader();
     const encoder = new TextEncoder();
@@ -373,7 +358,6 @@ describe("流式下载与版本一致性", () => {
     source.close();
     expect(new TextDecoder().decode((await reader.read()).value)).toBe("-world");
     expect((await reader.read()).done).toBe(true);
-    await Promise.all(work);
   });
 
   it("断点请求的 If-Range 与已发布对象不同则返回完整文件", async () => {

@@ -1,111 +1,36 @@
-// Cloudflare 内部缓存仅接收已授权、已确认版本的完整 200 响应。
-export const CACHE_INTERNAL_HOST = "cache.resourcehub.internal";
+import { NO_STORE, objectResponseBody, objectResponseHeaders } from "./object";
+
+// Worker 内部请求的 URL 与绑定属性共同构成 Cloudflare 缓存键。
+export const DOWNLOAD_CACHE_URL = "https://download.resourcehub.internal/v1/file";
 const MAX_CACHEABLE_BYTES = 512 * 1024 * 1024;
-const MAX_PENDING_CACHE_CHUNK = 1024 * 1024;
-const DEFAULT_CACHE_TTL_SECONDS = 86400;
+const DEFAULT_CACHE_TTL_SECONDS = 86_400;
 
-export function buildCacheKey(backendId: string, objectKey: string, objectVersion: string, backendRevision = ""): Request {
-  const parts = [backendId, backendRevision, objectVersion, objectKey].map((part) => encodeURIComponent(`:${part}`));
-  return new Request(`https://${CACHE_INTERNAL_HOST}/v2/${parts.join("/")}`);
+/** 绑定属性只能由通过鉴权的主入口构造，不携带请求凭据或真实存储位置。 */
+export interface DownloadCacheSnapshot {
+  slug: string;
+  resourceId: string;
+  resourceRevision: number;
+  objectVersion: string;
+  backendId: string;
+  backendRevision: number;
 }
 
-function cacheTtl(env: { CACHE_TTL?: string }): number {
-  const n = Number(env.CACHE_TTL);
-  return Number.isSafeInteger(n) && n > 0 ? n : DEFAULT_CACHE_TTL_SECONDS;
+export type FetchCachedDownload = (snapshot: DownloadCacheSnapshot, request: Request) => Promise<Response>;
+
+export function isCacheableSize(size: number): boolean {
+  return Number.isSafeInteger(size) && size > 0 && size <= MAX_CACHEABLE_BYTES;
 }
 
-export async function matchCache(cacheKey: Request, extraHeaders?: Record<string, string>): Promise<Response | null> {
-  try {
-    const req = extraHeaders ? new Request(cacheKey.url, { headers: extraHeaders }) : cacheKey;
-    return (await caches.default.match(req)) ?? null;
-  } catch {
-    return null;
-  }
-}
-
-export function matchCacheRange(cacheKey: Request, rangeHeader: string): Promise<Response | null> {
-  return matchCache(cacheKey, { Range: rangeHeader });
-}
-
-function cacheableLength(upstream: Response): number | null {
-  const header = upstream.headers.get("content-length");
-  if (upstream.status !== 200 || !upstream.body || !header || !/^\d+$/.test(header) ||
-      upstream.headers.has("content-encoding") || upstream.headers.has("set-cookie")) return null;
-  const size = Number(header);
-  return Number.isSafeInteger(size) && size <= MAX_CACHEABLE_BYTES ? size : null;
-}
-
-export async function putCache(cacheKey: Request, upstream: Response, env: { CACHE_TTL?: string }): Promise<void> {
-  const size = cacheableLength(upstream);
-  if (size === null) return;
-  const headers = new Headers({
-    "Content-Length": String(size),
-    "Cache-Control": `public, max-age=${cacheTtl(env)}`,
-  });
-  for (const name of ["content-type", "etag", "last-modified"]) {
-    const value = upstream.headers.get(name);
-    if (value) headers.set(name, value);
-  }
-  try {
-    await caches.default.put(cacheKey, new Response(upstream.body, { headers }));
-  } catch {
-    // 缓存不可用时仍继续向客户端传输。
-  }
-}
-
-/** 限长转发。缓存一路至多等待一个数据块，跟不上时放弃本次写缓存。 */
-export function streamWithCache(
-  upstream: Response,
-  cacheKey: Request,
-  env: { CACHE_TTL?: string },
-  waitUntil: (promise: Promise<unknown>) => void,
-): ReadableStream | null {
-  const size = cacheableLength(upstream);
-  if (size === null || size === 0 || !upstream.body) return upstream.body;
-
-  const output = new FixedLengthStream(size);
-  const mirror = new FixedLengthStream(size);
-  const cacheWriter = mirror.writable.getWriter();
-  let cacheActive = true;
-  let pendingWrite: Promise<void> | undefined;
-
-  const stopCache = () => {
-    if (!cacheActive) return;
-    cacheActive = false;
-    void cacheWriter.abort().catch(() => undefined);
-  };
-
-  const caching = putCache(cacheKey, new Response(mirror.readable, { headers: upstream.headers }), env).finally(() => {
-    stopCache();
-    if (!mirror.readable.locked) void mirror.readable.cancel().catch(() => undefined);
-  });
-
-  const reader = upstream.body.getReader();
-  const clientWriter = output.writable.getWriter();
-  const transfer = (async () => {
-    try {
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        if (cacheActive) {
-          if (pendingWrite || value.byteLength > MAX_PENDING_CACHE_CHUNK) {
-            stopCache();
-          } else {
-            pendingWrite = cacheWriter.write(value).catch(stopCache).finally(() => { pendingWrite = undefined; });
-          }
-        }
-        await clientWriter.write(value);
-      }
-      if (cacheActive) void cacheWriter.close().catch(stopCache);
-      await clientWriter.close();
-    } catch (error) {
-      stopCache();
-      void reader.cancel(error).catch(() => undefined);
-      void clientWriter.abort(error).catch(() => undefined);
-    } finally {
-      reader.releaseLock();
-    }
-  })();
-  waitUntil(Promise.all([transfer, caching]));
-  return output.readable;
+/** 只允许 Cloudflare 保存符合条件的完整对象，并重新构造可缓存响应头。 */
+export function cacheDownloadResponse(upstream: Response, configuredTtl?: string): Response {
+  const length = upstream.headers.get("Content-Length");
+  const canStore = upstream.status === 200 && upstream.body && length && /^\d+$/.test(length) &&
+    isCacheableSize(Number(length)) && !upstream.headers.has("Content-Encoding") &&
+    !upstream.headers.has("Set-Cookie") && !upstream.headers.has("Content-Range");
+  const ttl = Number(configuredTtl);
+  const headers = objectResponseHeaders(upstream.headers, upstream.status);
+  headers.set("Cache-Control", canStore
+    ? `public, max-age=${Number.isSafeInteger(ttl) && ttl > 0 ? ttl : DEFAULT_CACHE_TTL_SECONDS}`
+    : NO_STORE);
+  return new Response(objectResponseBody(upstream), { status: upstream.status, headers, encodeBody: "manual" });
 }

@@ -9,7 +9,7 @@ export const downloadRoute = new Hono<AppEnv>();
 downloadRoute.on(["GET", "HEAD"], "/:slug", async (c) => {
   try {
     return await handleDownload(c.env, c.req.param("slug"), c.req.raw, fetch,
-      (work) => c.executionCtx.waitUntil(work));
+      (props, request) => c.executionCtx.exports.DownloadCache({ props }).fetch(request));
   } catch (e) {
     if (e instanceof ConfigError) {
       return c.json({ error: { code: "config_error", message: e.message } }, 503, { "Cache-Control": "private, no-store" });

@@ -4,7 +4,7 @@
 
 ## 前置条件（硬性要求）
 
-1. **自定义域名**：Cache API 与路由 Fail mode 仅在自定义域名下有官方保证（见 TECH-VERIFICATION 第 1、8 项），生产环境必须绑定自定义域名。
+1. **自定义域名**仍是本项目的生产前置条件，路由 Fail mode 设为 fail closed。Workers Cache 由 Worker 入口配置管理。
 2. Cloudflare 账号（免费套餐即可）；Node.js 与 npm 本地环境。
 3. 禁止在源码与示例文件中包含真实密钥。
 
@@ -63,8 +63,14 @@ npm run typecheck
 
 - Workers Free 100,000 请求/天，超额返回 Error 1027；建议路由 Fail mode = fail closed。
 - D1 Free 500 万 rows read / 10 万 rows written 每天，超额查询直接报错（Fail closed）。
-- 多线程下载按并发请求计额度；平台无法区分合法多线程与刷量（DECISIONS.md D9）。
+- 多线程下载的每个外部请求均计入 Workers 请求额度。每次调用启用缓存的 `DownloadCache` 额外计一次 Workers 请求，包括缓存命中。命中可省去内部入口的 Worker CPU。
 - 故障排查：`wrangler tail` 查看实时日志（observability 已开启）。
+
+## 下载分层缓存
+
+生产 Wrangler 配置仅启用 `exports.DownloadCache.cache.enabled`（设为 `true`，该导出声明 `type: "worker"`）。`DownloadCache` 由默认入口通过 `ctx.exports` 调用，默认入口保持缓存关闭。沿用现有域名和路由，无需增加 Cache Rules 或执行 D1 迁移。[Cloudflare Workers Cache 配置](https://developers.cloudflare.com/workers/cache/configuration/)
+
+生产双机房验证待提供证据。用同一资源版本先在一处预热，再从另一处请求，保存两处的 `CF-Ray`、`X-ResourceHub-Cache` 及可核对的回源记录。`HIT` 表示平台命中，边缘和上层使用同一值。验收还需核对冷缓存 Range、授权拒绝、下架或停用后端后的访问结果，以及对外 `private, no-store` 和 S3 信息过滤。[Cloudflare Workers Cache 分层与计费](https://developers.cloudflare.com/workers/cache/)
 
 ## 现有实例升级到资源完整性迁移
 

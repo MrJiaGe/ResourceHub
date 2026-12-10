@@ -26,11 +26,11 @@
 | 管理 API 越权 | 每个管理接口独立校验 RH Audience 和 `OIDC_ADMIN_ROLES`。应用 API 下载规则不产生 RH 身份或管理角色 |
 | IDOR | 资源操作按权限表校验，不信任对象引用顺序 |
 | 路径/对象 Key 解析 | 规范化 Object Key，拒绝 `..`、绝对路径与编码绕过 |
-| 缓存绕过鉴权 | 下载流水线固定顺序：鉴权 → 查缓存（engine.ts 步骤保证）；下架/停用后端在缓存查询之前拒绝 |
-| 缓存投毒/污染 | 按后端、后端修订、Object Key 和发布 ETag 隔离。未命中时校验已发布 ETag，仅缓存完整 200 干净副本，去除上游标识头 |
-| 权限修改/下架后继续放行 | 发布状态、授权模式、角色和对象来自 D1 同一记录。权限及元数据原子更新，受限无角色时拒绝。永久链接下游禁止缓存 |
+| 缓存绕过鉴权 | `/d/{slug}` 每次检查发布状态、身份、权限和后端启用状态，通过后才可调用同 Worker 的 `DownloadCache`。只为该内部入口启用 Workers Cache。默认入口始终执行校验，读取或校验异常时拒绝 |
+| 缓存投毒/污染 | 内部调用依据服务端已授权数据构造，按资源 ID、资源修订号、发布 ETag 和后端修订号隔离。未命中时重新校验快照及发布 ETag。仅完整且符合 `Cache-Control` 条件的 `200` 可缓存，过滤上游标识头和 `Set-Cookie` |
+| 权限修改/下架后继续放行 | 发布状态、授权模式、角色和对象来自 D1 同一记录。权限及元数据原子更新，受限无角色时拒绝。对外下载发送 `Cache-Control: private, no-store` |
 | S3 凭据泄露 | D1 内 AES-256-GCM 加密（purpose=s3-credentials）；主密钥存 Worker Secrets（ENCRYPTION_KEY，与 SESSION_SECRET 隔离）；API/日志/前端不返回 Secret（列表仅标记 hasSecret）；密文格式含版本前缀（v1）；密钥轮换机制待办 |
-| S3 地址/预签名 URL 泄露 | 全部下载经 Worker 流式转发；过滤响应头（含 x-amz-*）、Location、S3 XML 错误体；不使用 302 跳转 |
+| S3 地址/预签名 URL 泄露 | 全部下载经 Worker 流式转发。禁止向用户透传 Endpoint、Bucket、Object Key、凭据和预签名 URL。对外响应使用白名单，过滤 `x-amz-*`、Location、S3 XML 错误体及内部 `CF-Cache-Status` |
 | 开放重定向 | 登录回跳地址白名单校验（仅本站路径） |
 | Token 重放/泄露 | JWT 有效期控制；禁止 Token 进 URL；nbf 校验 |
 | 临时 Ticket 泄露 | MVP 不实施；若未来实施需绑定资源/版本/有效期/使用策略并经用户确认 |
