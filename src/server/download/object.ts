@@ -41,33 +41,9 @@ export function isPublishedResponse(response: Response, version: string, request
     version === parseObjectETag(response.headers.get("ETag"));
 }
 
-/** 保留已知长度的流式响应，以便 Cloudflare 可以生成 Range 响应。 */
+/** 直接复用源流，让运行时保留已知传输长度和流中断语义。 */
 export function objectResponseBody(source: Response): ReadableStream | null {
-  if (source.status === 304 || source.status === 416) return null;
-  const length = source.headers.get("Content-Length");
-  if (!source.body || !length || !/^\d+$/.test(length) || source.headers.has("Content-Encoding")) return source.body;
-  const size = Number(length);
-  if (!Number.isSafeInteger(size) || size === 0) return source.body;
-  const stream = new FixedLengthStream(size);
-  // workerd 的 FixedLengthStream 之间需要显式转发，保持背压和取消语义。
-  const reader = source.body.getReader();
-  const writer = stream.writable.getWriter();
-  void (async () => {
-    try {
-      while (true) {
-        const chunk = await reader.read();
-        if (chunk.done) break;
-        await writer.write(chunk.value);
-      }
-      await writer.close();
-    } catch (error) {
-      void reader.cancel(error).catch(() => undefined);
-      await writer.abort(error).catch(() => undefined);
-    } finally {
-      reader.releaseLock();
-    }
-  })();
-  return stream.readable;
+  return source.status === 304 || source.status === 416 ? null : source.body;
 }
 
 export function objectResponseHeaders(source: Headers, status: number): Headers {
