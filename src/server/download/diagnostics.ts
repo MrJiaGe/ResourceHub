@@ -11,7 +11,7 @@ async function readErrorPrefix(response: Response): Promise<string> {
   const reader = response.body?.getReader();
   if (!reader) return "";
 
-  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
   const deadline = new Promise<undefined>((resolve) => {
     timeoutId = setTimeout(() => resolve(undefined), ERROR_READ_TIMEOUT_MS);
   });
