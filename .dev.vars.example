@@ -30,3 +30,6 @@ ENCRYPTION_KEY=replace-with-another-random-32-byte-secret
 
 # 可选，限制 S3 基础 Endpoint 主机名（逗号分隔）
 # S3_ALLOWED_HOSTS=s3.example.com
+
+# 排查下载回源 HTTP 错误时可设为 TRUE
+DEBUG_MODE=FALSE

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { env, applyD1Migrations, type D1Migration } from "cloudflare:test";
 import { encryptSecret } from "../s3/crypto";
 import { DOWNLOAD_CACHE_URL, type FetchCachedDownload } from "./cache";
@@ -117,8 +117,10 @@ beforeEach(async () => {
   await applyD1Migrations(env.DB, env.TEST_MIGRATIONS as D1Migration[]);
 });
 
-function cacheMiss(fetchImpl: typeof fetch): FetchCachedDownload {
-  return (snapshot, request) => serveCachedDownload(encEnv, snapshot, request, fetchImpl);
+afterEach(() => vi.restoreAllMocks());
+
+function cacheMiss(fetchImpl: typeof fetch, workerEnv = encEnv): FetchCachedDownload {
+  return (snapshot, request) => serveCachedDownload(workerEnv, snapshot, request, fetchImpl);
 }
 
 describe("handleDownload（基础行为，阶段 4 断言适配缓存）", () => {
@@ -186,13 +188,82 @@ describe("handleDownload（基础行为，阶段 4 断言适配缓存）", () =>
 
   it("上游失败返回 503 且不泄露 S3 信息", async () => {
     await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-fail" });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const failFetch = (async () =>
       new Response(`<?xml><Error><Code>NoSuchBucket</Code></Error>`, { status: 404 })) as typeof fetch;
-    const res = await handleDownload(encEnv, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), failFetch);
+    const res = await handleDownload({ ...encEnv, DEBUG_MODE: undefined }, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), failFetch);
     expect(res.status).toBe(503);
     const json = (await res.json()) as { error: { message: string } };
     expect(json.error.message).not.toContain("NoSuchBucket");
     expect(json.error.message).not.toContain("s3.example.com");
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each(["直连 S3", "内部缓存回源"])("%s只记录允许的 S3 错误字段", async (path) => {
+    await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-debug" });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const debugEnv = { ...encEnv, DEBUG_MODE: "TRUE" };
+    const failFetch = (async () => new Response(
+      '<?xml version="1.0"?><Error><Code>InvalidArgument</Code><Message>my-bucket/apps/launcher.zip</Message><RequestId>request-1</RequestId></Error>',
+      { status: 400, headers: { "x-amz-id-2": "internal-id-2" } },
+    )) as typeof fetch;
+    const request = makeRequest(PUBLIC_SLUG, {
+      headers: { "If-None-Match": '"v-debug"', "If-Modified-Since": "Fri, 11 Dec 2026 00:00:00 GMT" },
+    });
+    const fetchCached = path === "内部缓存回源" ? cacheMiss(failFetch, debugEnv) : undefined;
+    const res = await handleDownload(debugEnv, PUBLIC_SLUG, request, failFetch, fetchCached);
+
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: { code: "service_unavailable", message: "存储服务暂时不可用" } });
+    expect(res.headers.has("x-amz-id-2")).toBe(false);
+    expect(warn).toHaveBeenCalledExactlyOnceWith({
+      event: "s3_download_error",
+      method: "GET",
+      status: 400,
+      code: "InvalidArgument",
+      requestId: "request-1",
+      requestHeaders: ["If-Match", "If-None-Match", "If-Modified-Since"],
+    });
+  });
+
+  it("HEAD 回源失败时从响应头记录 S3 请求 ID", async () => {
+    await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-head-debug" });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const failFetch = (async () => new Response(null, {
+      status: 403,
+      headers: { "x-amz-error-code": "AccessDenied", "x-amz-request-id": "req-head" },
+    })) as typeof fetch;
+    const request = makeRequest(PUBLIC_SLUG, { method: "HEAD" });
+    const res = await handleDownload({ ...encEnv, DEBUG_MODE: true }, PUBLIC_SLUG, request, failFetch);
+
+    expect(res.status).toBe(503);
+    expect(warn).toHaveBeenCalledExactlyOnceWith({
+      event: "s3_download_error",
+      method: "HEAD",
+      status: 403,
+      code: "AccessDenied",
+      requestId: "req-head",
+      requestHeaders: ["If-Match"],
+    });
+  });
+
+  it("S3 错误体停止传输时仍返回 503", async () => {
+    await seed({ resourceSlug: PUBLIC_SLUG, published: true, permissions: [], objectVersion: "v-stalled-error" });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const cancel = vi.fn();
+    const failFetch = (async () => new Response(new ReadableStream<Uint8Array>({ cancel }), { status: 400 })) as typeof fetch;
+    const res = await handleDownload({ ...encEnv, DEBUG_MODE: "TRUE" }, PUBLIC_SLUG, makeRequest(PUBLIC_SLUG), failFetch);
+
+    expect(res.status).toBe(503);
+    expect(cancel).toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledExactlyOnceWith({
+      event: "s3_download_error",
+      method: "GET",
+      status: 400,
+      code: undefined,
+      requestId: undefined,
+      requestHeaders: ["If-Match"],
+    });
   });
 
   it("对象 URL 为 path-style 且路径段正确编码", async () => {

@@ -64,7 +64,7 @@ npm run typecheck
 - Workers Free 100,000 请求/天，超额返回 Error 1027；建议路由 Fail mode = fail closed。
 - D1 Free 500 万 rows read / 10 万 rows written 每天，超额查询直接报错（Fail closed）。
 - 多线程下载的每个外部请求均计入 Workers 请求额度。每次调用启用缓存的 `DownloadCache` 额外计一次 Workers 请求，包括缓存命中。命中可省去内部入口的 Worker CPU。
-- 故障排查：`wrangler tail` 查看实时日志（observability 已开启）。
+- 下载回源排查可在生产 Wrangler 配置的 `vars` 或 Cloudflare Worker 环境变量中设置文本 `DEBUG_MODE=TRUE`。复现问题后，在 Observability 的日志中查找 `s3_download_error`，也可用 `wrangler tail resourcehub --format json` 实时查看。按日志的入口信息区分直连 S3 与 `DownloadCache` 回源。排查完成后可设为 `FALSE` 或移除变量。
 
 ## 下载分层缓存
 

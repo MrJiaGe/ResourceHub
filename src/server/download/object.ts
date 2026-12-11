@@ -2,6 +2,7 @@ import { getObject, parseObjectETag } from "../s3/client";
 import { getS3Credentials } from "../s3/service";
 import type { BackendRecord } from "../s3/types";
 import type { Env } from "../types";
+import { withS3DownloadDiagnostics } from "./diagnostics";
 
 export const NO_STORE = "private, no-store";
 
@@ -26,7 +27,7 @@ export function hasObjectCondition(headers: Headers): boolean {
 export async function fetchPublishedObject(
   env: Env, backend: BackendRecord, objectKey: string, version: string, headers: Headers, fetchImpl: typeof fetch,
 ): Promise<Response> {
-  return getObject(await getS3Credentials(env, backend), objectKey, fetchImpl, {
+  return getObject(await getS3Credentials(env, backend), objectKey, withS3DownloadDiagnostics(env.DEBUG_MODE, fetchImpl), {
     ...Object.fromEntries(headers),
     "If-Match": `"${version}"`,
   });

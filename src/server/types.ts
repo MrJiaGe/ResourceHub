@@ -25,6 +25,8 @@ export interface Env {
   S3_ALLOWED_HOSTS?: string;
   // 内部下载缓存 TTL（秒，阶段 5）
   CACHE_TTL?: string;
+  // 可选的 S3 下载失败诊断日志
+  DEBUG_MODE?: string | boolean;
   [key: string]: unknown;
 }
 

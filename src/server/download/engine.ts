@@ -5,6 +5,7 @@ import { getResourceBySlug } from "../resources/service";
 import { authorizeDownload } from "./access";
 import type { Env } from "../types";
 import { DOWNLOAD_CACHE_URL, isCacheableSize, type FetchCachedDownload } from "./cache";
+import { withS3DownloadDiagnostics } from "./diagnostics";
 import {
   fetchPublishedObject, hasObjectCondition, isPublishedResponse, NO_STORE, objectRequestHeaders, objectResponseHeaders,
 } from "./object";
@@ -69,7 +70,8 @@ export async function handleDownload(
   const objectVersion = parseObjectETag(record.objectVersion);
   if (!objectVersion) return storageUnavailable();
   if (request.method === "HEAD") {
-    const meta = await headObject(await getS3Credentials(env, backend), record.objectKey, fetchImpl, {
+    const diagnosticFetch = withS3DownloadDiagnostics(env.DEBUG_MODE, fetchImpl);
+    const meta = await headObject(await getS3Credentials(env, backend), record.objectKey, diagnosticFetch, {
       "If-Match": `"${objectVersion}"`,
     });
     if (!meta.ok || objectVersion !== meta.etag) return storageUnavailable();

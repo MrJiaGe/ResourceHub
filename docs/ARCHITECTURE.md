@@ -62,6 +62,7 @@ GET/HEAD /d/{slug}
 - HEAD、`cachePolicy` 禁用缓存、已知超限对象，以及有效 Range 与 `If-None-Match` 或 `If-Modified-Since` 同时出现时，直接流式回源。请求含 `If-Range` 时，只在匹配强 ETag 的情况下发送部分响应。HEAD 回源校验同一发布 ETag。
 - 合格 Range 交由 Workers Cache 从完整响应生成 206 或 416。冷缓存可能向 S3 读取完整文件。内部入口若收到 Range 可直通 S3。若平台移除了 Range 并返回可识别的不可缓存完整响应，对外入口按原 Range 再回源，文件响应仍标记 `MISS`。部分响应不入缓存。
 - 定长包装留在 `DownloadCache` 内部入口。对外入口直接复用 S3 或内部分层缓存返回的流，避免 JavaScript 逐块转发，传输长度由源流和运行时决定。`304` 与 `416` 对外无响应体。
+- `src/server/download/diagnostics.ts` 在下载的签名回源层接收 HTTP 错误。`DEBUG_MODE` 开启时，GET 最多读取错误体前 4 KiB，等待上限为 500 ms。HEAD 从响应头读取可用的错误字段。日志事件 `s3_download_error` 只记录方法、状态、可解析的错误码和请求 ID，以及实际发送的条件头与 Range 头名称。有 Range 的 `416` 属于正常协议响应。
 - 资源与显式权限存于 D1 同一行。修改使用资源修订号保护。后端由外键保护，已引用后端的对象定位配置固定。永久 Slug 创建后不可修改或复用。
 
 ## 凭据安全

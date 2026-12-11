@@ -72,6 +72,7 @@
 - 文件传输保持 GET/HEAD、流式、文件响应头、条件请求、Range、206/416、断点续传和多线程。HEAD、禁用缓存的资源、已知超限对象以及同时带 Range 和普通条件头的请求直接回源。其余合格 Range 交由 Workers Cache，冷缓存可能读取完整文件，内部入口也可按收到的 Range 直通回源。全程不得整文件读入内存。
 - 文件响应的 `X-ResourceHub-Cache` 取值为 `HIT`（内部平台状态为 `HIT`，含边缘和上层命中）、`MISS`（其他经内部入口的路径）或 `BYPASS`（直接回源）。认证失败和下载错误响应省略此头。
 - 对外下载仍使用 `Cache-Control: private, no-store`。必须过滤存储地址、凭据、Object Key、预签名 URL、Location、S3 XML 错误和上游调试信息。
+- `DEBUG_MODE` 默认关闭。开启时可在 Worker 日志中查看下载回源的 HTTP 状态、S3 错误码、S3 请求 ID 和已发送的条件头或 Range 头名称。
 
 ## 9. 程序化下载 API
 
