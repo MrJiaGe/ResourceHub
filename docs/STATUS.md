@@ -1,5 +1,11 @@
 # 项目状态
 
+## 下载缓存回源 CPU 修复（2026-12-12）
+
+- 生产 Trace 中，A011 一次完整下载和三次断点续传都对应 `DownloadCache` 的 `exceededCpu`。内部入口现在直接复用 S3 响应流，消除了按文件块执行的 JavaScript 转发。
+- 本地经 `/d/` 和内部绑定下载 165.5 MiB 的模拟 S3 文件，各测三次，修复前后的 workerd 进程 CPU 中位数分别约为 3609 ms 和 109 ms。HTTP 测试验证了完整下载、源站中断后的续传、`416`、传输长度和 SHA-256。前后端类型检查、构建和 180 项 workerd 测试通过。
+- 待部署后实测 Workers Free 每次调用的 CPU，以及真实分层缓存的冷填充、热命中和 Range。本地测量的是进程 CPU，包含转发及模拟服务开销。
+
 ## 下载分层缓存（2026-12-11）
 
 - 合格下载在鉴权后调用同一 Worker 的 `DownloadCache`，由 Cloudflare Workers Cache 提供边缘与上层缓存。内部响应校验发布 ETag，缓存过期后重新验证。
