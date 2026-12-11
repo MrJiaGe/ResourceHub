@@ -7,6 +7,7 @@ export interface Env {
   SITE_URL?: string;
   // OIDC（部署级配置，敏感项走 Worker Secrets）
   OIDC_ISSUER?: string;
+  OIDC_JWKS_URI?: string;
   OIDC_CLIENT_ID?: string;
   OIDC_CLIENT_SECRET?: string;
   OIDC_AUDIENCE?: string;

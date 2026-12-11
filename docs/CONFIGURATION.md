@@ -15,6 +15,7 @@
 站点展示信息（SITE_NAME/DESCRIPTION/LOGO_URL/DEFAULT_LOCALE）由前端经公开接口 `GET /api/v1/site` 消费；SITE_URL 用于生成回调与下载链接，不返回给前端。
 
 | OIDC_ISSUER | 可信 Issuer | 必填 |
+| OIDC_JWKS_URI | Bearer JWT 验签使用的公钥集 HTTPS 地址，取自同一 Issuer 的 Discovery 文档 `jwks_uri` | 可省略（默认使用 Discovery） |
 | OIDC_CLIENT_ID | OIDC 客户端 ID | 必填 |
 | OIDC_AUDIENCE | 资源 API Audience；使用 Logto 时为 API Resource 标识（不注册 Resource 会签发不透明令牌，平台拒绝，Fail closed） | 必填 |
 | OIDC_RESOURCE | 授权请求携带的 resource indicator（授权、换码和刷新均传递，Logto 场景通常与 OIDC_AUDIENCE 相同） | 可省略（默认取 OIDC_AUDIENCE） |
@@ -31,6 +32,8 @@
 变量名以本表为准，实现时如有增减需更新本文件。
 
 启动/请求时校验：认证相关必需变量缺失时，认证接口返回 503 `config_error` 并明确指出缺失字段（fail closed）；OIDC_ISSUER 必须为 https；OIDC_ALLOWED_ALGORITHMS 禁止包含 none/HS*。
+
+启用 `OIDC_JWKS_URI` 前，先核对 Discovery 文档的 `issuer` 与 `OIDC_ISSUER` 完全一致，再将文档中的 `jwks_uri` 原样填入。该地址必须为绝对 HTTPS URL，且不得含 URL 凭据或片段。Bearer 验签继续通过 jose 获取和缓存公钥。固定地址配置无效时返回 503 `config_error`，公钥获取失败时拒绝 Bearer 令牌。清空该变量可恢复 Discovery。浏览器登录与会话继续使用 Discovery。切换 Issuer 或公钥集地址时，同步核对该变量。
 
 ## 2. Worker Secrets（`wrangler secret put`）
 

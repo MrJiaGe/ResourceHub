@@ -28,6 +28,7 @@
 - 不自建用户体系：注册、登录、找回密码全部由外部 OIDC 提供商负责；首个实测提供商为 Logto。
 - 部署级环境变量配置 IDP（OIDC_ISSUER / CLIENT_ID / AUDIENCE / SCOPES / ROLES_CLAIM / ADMIN_ROLES / ALLOWED_ALGORITHMS / CLOCK_TOLERANCE）；OIDC_CLIENT_SECRET 走 Worker Secrets。
 - OIDC Discovery 自动发现端点；必须验证 Discovery 返回的 Issuer 与配置匹配；不得信任客户端提交的任意 Issuer。
+- 部署者可为 Bearer JWT 验签配置可信 Issuer 的 Discovery `jwks_uri`，省略 Bearer 路径的 Discovery 请求。浏览器登录与会话仍使用自动发现。
 - 浏览器认证：Authorization Code + PKCE，处理 state/nonce/回调/会话/Cookie/CSRF/登出/原页面返回；避免 Refresh Token 暴露给浏览器 JS。
 - 程序化认证：Access Token (JWT) 边缘 JWKS 验签；至少验证签名、算法、Issuer、Audience、有效期、Subject、必要权限/角色声明、nbf。
 - 不得将 ID Token 当 Access Token 使用；不得将 M2M Token 视为用户身份。

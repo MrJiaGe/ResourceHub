@@ -5,6 +5,8 @@
 # Logto 配置步骤见 docs/STATUS.md 的 Logto 配置清单
 SITE_URL=http://localhost:8787
 OIDC_ISSUER=https://your-logto-domain/oidc
+# 可选。填写同一 Issuer 的 Discovery 文档中的 jwks_uri，Bearer 验签可跳过 Discovery。
+# OIDC_JWKS_URI=https://your-logto-domain/oidc/jwks
 OIDC_CLIENT_ID=your-client-id
 OIDC_CLIENT_SECRET=your-client-secret
 OIDC_AUDIENCE=https://your-api-resource-identifier

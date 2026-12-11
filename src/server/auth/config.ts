@@ -47,6 +47,17 @@ export function getSiteOrigin(value?: string): string {
   return url.origin;
 }
 
+/** 校验部署者为 Bearer JWT 指定的 JWKS 地址。空值继续使用 Discovery。 */
+export function getBearerJwksUri(value?: string): string | undefined {
+  const uri = value?.trim();
+  if (!uri) return undefined;
+  const url = URL.parse(uri);
+  if (!url || !/^https:\/\//i.test(uri) || url.username || url.password || uri.includes("#")) {
+    throw new ConfigError("OIDC_JWKS_URI 必须是无凭据和片段的绝对 HTTPS 地址");
+  }
+  return url.href;
+}
+
 /**
  * 解析并校验 OIDC 与会话配置。
  * 缺少必需变量时抛出 ConfigError（明确指出缺失字段），调用方必须按 503 拒绝服务（fail closed）。

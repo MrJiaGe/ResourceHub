@@ -16,6 +16,7 @@ it("发布受限资源后分别校验 RH 角色和应用自己的 API 权限", a
     ...env,
     SITE_URL: site,
     OIDC_ISSUER: issuer,
+    OIDC_JWKS_URI: `${issuer}/bearer-jwks`,
     OIDC_AUDIENCE: audience,
     OIDC_CLIENT_ID: "web-client",
     OIDC_CLIENT_SECRET: "test-client-secret",
@@ -38,18 +39,21 @@ it("发布受限资源后分别校验 RH 角色和应用自己的 API 权限", a
     sign("updater-app", { roles: ["admin", "reader"] }, "updater-app"),
   ]);
   let keyRequests = 0;
+  let discoveryRequests = 0;
   const outbound = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input.toString());
     if (url.href === `${issuer}/.well-known/openid-configuration`) {
+      discoveryRequests++;
       return Response.json({
         issuer, authorization_endpoint: `${issuer}/auth`, token_endpoint: `${issuer}/token`, jwks_uri: `${issuer}/jwks`,
         response_types_supported: ["code"], token_endpoint_auth_methods_supported: ["client_secret_post"],
       });
     }
-    if (url.href === `${issuer}/jwks`) {
+    if (url.href === `${issuer}/bearer-jwks` || url.href === `${issuer}/jwks`) {
       keyRequests++;
       return Response.json({ keys: [jwk] });
     }
+    if (url.href === `${issuer}/unavailable-jwks`) return new Response(null, { status: 503 });
     if (url.href === `${endpoint}/private-bucket/private-object.zip`) {
       const headers = new Headers({
         ETag: etag, "Content-Length": String(content.length), "Content-Type": "application/zip", "X-Amz-Request-Id": "private-id",
@@ -64,11 +68,11 @@ it("发布受限资源后分别校验 RH 角色和应用自己的 API 权限", a
   });
 
   const ctx = createExecutionContext();
-  const call = (path: string, token?: string, body?: Record<string, unknown>, method = "POST") => {
+  const call = (path: string, token?: string, body?: Record<string, unknown>, method = "POST", bindings = cfg) => {
     const headers = new Headers();
     if (token) headers.set("Authorization", `Bearer ${token}`);
     if (body) headers.set("Content-Type", "application/json");
-    return app.fetch(new Request(new URL(path, site), { method, headers, body: body ? JSON.stringify(body) : null }), cfg, ctx);
+    return app.fetch(new Request(new URL(path, site), { method, headers, body: body ? JSON.stringify(body) : null }), bindings, ctx);
   };
   try {
     const creation = await call("/api/v1/admin/backends", admin, {
@@ -191,6 +195,23 @@ it("发布受限资源后分别校验 RH 角色和应用自己的 API 权限", a
     expect((await call(mtFilePath, mt, undefined, "GET")).status).toBe(403);
     await waitOnExecutionContext(ctx);
     expect(keyRequests).toBe(1);
+    expect(discoveryRequests).toBe(0);
+
+    const badConfig = await call(templatePath, admin, undefined, "GET", { ...cfg, OIDC_JWKS_URI: "http://identity.example.com/jwks" });
+    expect(badConfig.status).toBe(503);
+    expect(await badConfig.json()).toMatchObject({ error: { code: "config_error" } });
+    const unavailable = await call(templatePath, admin, undefined, "GET", { ...cfg, OIDC_JWKS_URI: `${issuer}/unavailable-jwks` });
+    expect(unavailable.status).toBe(401);
+    expect(discoveryRequests).toBe(0);
+
+    const login = await call("/api/v1/auth/login", undefined, undefined, "GET");
+    expect(login.status).toBe(302);
+    expect(new URL(login.headers.get("Location")!).href).toMatch(`${issuer}/auth?`);
+    expect(discoveryRequests).toBe(1);
+
+    const legacy = await call(templatePath, admin, undefined, "GET", { ...cfg, OIDC_JWKS_URI: undefined });
+    expect(legacy.status).toBe(200);
+    expect(keyRequests).toBe(2);
   } finally {
     outbound.mockRestore();
   }
